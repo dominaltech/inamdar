@@ -21,14 +21,18 @@ async function run() {
         appId: 'com.dominals.inamdarpos',
         productName: 'Inamdar Restaurant POS',
         electronDist: 'node_modules/electron/dist',
-        compression: 'normal',
+        compression: 'store',
+        npmRebuild: false,
+        nodeGypRebuild: false,
+        buildDependenciesFromSource: false,
         directories: {
           output: 'dist-electron'
         },
         files: [
           'dist/**/*',
           'electron/**/*',
-          'package.json'
+          'package.json',
+          '!node_modules/**/*'
         ],
         win: {
           icon: path.join(__dirname, '../build/icon.ico'),
@@ -46,6 +50,7 @@ async function run() {
         nsis: {
           oneClick: false,
           perMachine: true,
+          differentialPackage: false,
           allowToChangeInstallationDirectory: true,
           createDesktopShortcut: true,
           createStartMenuShortcut: true,
