@@ -48,13 +48,13 @@ test.describe('Inamdar Restaurant POS - Retro Menson\'s Replica Test Suite', () 
   });
 
   test('01. Top Menu Navigation - All 6 Top Menus and Zero Dummy Elements', async ({ page }) => {
-    // 0. Verify main application title bar
-    await expect(page.locator('.win-titlebar-title').first()).toContainText('Dominal\'s POS - INAMDAR RESTAURANT');
+    // 0. Verify window title
+    await expect(page).toHaveTitle(/Dominal's POS - Inamdar Restaurant & Takeaway, Solapur/);
 
     // 1. Reports Menu -> Opens Retro Reports Center directly with NO dropdown
     await page.locator('.win-menu-item', { hasText: 'Reports' }).click();
     await page.waitForTimeout(200);
-    await expect(page.locator('.win-titlebar-title', { hasText: "[ Terminal : SERVER ]" })).toBeVisible();
+    await expect(page.locator('.win-titlebar-title', { hasText: "Software by Dominal Technology" })).toBeVisible();
     await expect(page.locator('.win-dropdown')).not.toBeVisible();
     await page.locator('button:has-text("Exit")').click();
     await page.waitForTimeout(200);
@@ -854,7 +854,7 @@ test.describe('Inamdar Restaurant POS - Retro Menson\'s Replica Test Suite', () 
     await page.waitForTimeout(300);
 
     // Verify Reports Center is displayed with Menson's POS retro title
-    await expect(page.locator('.win-titlebar-title', { hasText: "[ Terminal : SERVER ]" })).toBeVisible();
+    await expect(page.locator('.win-titlebar-title', { hasText: "Software by Dominal Technology" })).toBeVisible();
     await expect(page.locator('text=REPORTS').first()).toBeVisible();
 
     // 2. Verify all 11 retro sections A through K are rendered

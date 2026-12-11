@@ -1,6 +1,9 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { execSync } = require('child_process');
 
 // Set application identity
 app.setName('Inamdar Restaurant POS');
@@ -146,7 +149,8 @@ async function createMainWindow() {
     height: 768,
     minWidth: 1024,
     minHeight: 680,
-    title: "Dominal's POS — Inamdar Restaurant & Takeaway, Solapur",
+    title: "Dominal's POS - Inamdar Restaurant & Takeaway, Solapur - Software by Dominal Technology",
+    icon: path.join(__dirname, 'icon.png'),
     backgroundColor: '#ece9d8',
     show: false,
     webPreferences: {
@@ -213,6 +217,50 @@ app.on('window-all-closed', () => {
   }
 });
 
+// ================= Machine-Bound One-Time Activation =================
+function getMachineGuid() {
+  try {
+    const out = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { timeout: 3000 }).toString();
+    const match = out.match(/MachineGuid\s+REG_SZ\s+([^\r\n]+)/i);
+    if (match && match[1]) return match[1].trim();
+  } catch {}
+  return `${os.hostname()}-${os.arch()}-${os.platform()}`;
+}
+
+function getLicenseToken(guid) {
+  return crypto.createHash('sha256').update(`${guid}::INAMDAR_DOMINAL_2026_LOCK`).digest('hex');
+}
+
+function getLicenseFilePath() {
+  return path.join(app.getPath('userData'), 'inamdar_license.dat');
+}
+
+ipcMain.handle('app:check-activation', async () => {
+  try {
+    const licPath = getLicenseFilePath();
+    if (!fs.existsSync(licPath)) return { activated: false };
+    const saved = fs.readFileSync(licPath, 'utf-8').trim();
+    const expected = getLicenseToken(getMachineGuid());
+    return { activated: saved === expected };
+  } catch {
+    return { activated: false };
+  }
+});
+
+ipcMain.handle('app:activate', async (_, { password }) => {
+  const clean = String(password || '').trim();
+  if (clean === '#KotlinJavascript') {
+    try {
+      const token = getLicenseToken(getMachineGuid());
+      fs.writeFileSync(getLicenseFilePath(), token, 'utf-8');
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+  return { success: false, error: 'Invalid activation password. Please contact Dominal Technology.' };
+});
+
 // ================= IPC Communication Channels =================
 
 // 1. Direct Dual Disk Sync (writes to C: and D: on every entry)
@@ -225,12 +273,61 @@ ipcMain.handle('app:read-local-backup', async () => {
   return readFromLocalDisks();
 });
 
-// 3. Direct Thermal Printing (Silent, 7.6cm printable width, dynamic height, zero popups)
+const escpos = require('./escposPrinter.cjs');
+
+// 3. Direct Thermal Printing (Silent Native ESC/POS + Chromium fallback)
 ipcMain.handle('app:direct-print', async (event, options = {}) => {
+  console.log(`[IPC app:direct-print] Received print request:`, options?.printType || 'GDI');
+
+  // 1. Try Native ESC/POS Thermal Printing (Instant, 0 margin waste, zero gaps, auto-cut)
+  if (options && options.printType) {
+    try {
+      let targetPrinter = options.deviceName || '';
+      if (!targetPrinter && mainWindow) {
+        try {
+          const printers = await mainWindow.webContents.getPrintersAsync();
+          const epson = printers.find(p => /epson|tm-?t82|thermal|receipt/i.test(p.name)) || printers.find(p => p.isDefault);
+          if (epson) targetPrinter = epson.name;
+        } catch (pe) {
+          console.warn('[Direct Print] getPrintersAsync error:', pe.message);
+        }
+      }
+      if (!targetPrinter) targetPrinter = 'EPSON TM-T82 ReceiptSA4 (1)';
+
+      let buf = null;
+      if (options.printType === 'BILL') {
+        buf = escpos.buildEscPosBill(options.data || {});
+      } else if (options.printType === 'KOT') {
+        buf = escpos.generateKotEscPos(
+          options.data || {},
+          options.stationLabel || options.station,
+          options.items || options.data?.items
+        );
+      } else if (options.printType === 'CANCEL_KOT') {
+        buf = escpos.generateCancelKotEscPos(options.data || {});
+      }
+
+      if (buf) {
+        const res = escpos.sendRawBytesToPrinter(targetPrinter, buf);
+        console.log(`[Direct Print ESC/POS] Dispatched ${options.printType} to "${targetPrinter}": success=${res.success}`);
+        return { 
+          success: res.success, 
+          targetPrinter,
+          bytes: buf.length,
+          output: res.output || '',
+          failureReason: res.error || (res.success ? '' : 'Printer helper returned false')
+        };
+      }
+    } catch (err) {
+      console.warn('[Direct Print ESC/POS] Error, falling back to GDI:', err.message);
+    }
+  }
+
+  // 2. Fallback to Chromium page rendering
   if (!mainWindow) return { success: false, error: 'Window not found' };
 
-  const printWidth = Math.round(options.width || 76000); // 7.6cm width in microns
-  const printHeight = Math.round(options.height || 95000); // Dynamic height strictly from DOM measurement
+  const printWidth = Math.round(options.width || 78000); // 7.8cm width in microns
+  const printHeight = Math.round(options.height || 120000); // Dynamic height strictly from DOM measurement
 
   return new Promise((resolve) => {
     mainWindow.webContents.print({
@@ -245,12 +342,34 @@ ipcMain.handle('app:direct-print', async (event, options = {}) => {
         marginType: 'none',
       }
     }, (success, failureReason) => {
-      resolve({ success, failureReason });
+      resolve({ success, failureReason: failureReason || '' });
     });
   });
 });
 
+// 3b. Get System Printers for Diagnostics & Settings
+ipcMain.handle('app:get-printers', async () => {
+  if (!mainWindow) return [];
+  try {
+    const list = await mainWindow.webContents.getPrintersAsync();
+    return list.map(p => ({
+      name: p.name,
+      displayName: p.displayName || p.name,
+      description: p.description || '',
+      status: p.status,
+      isDefault: p.isDefault,
+    }));
+  } catch (err) {
+    console.warn('[Get Printers Error]', err.message);
+    return [];
+  }
+});
+
 // 4. Window management
+ipcMain.on('window:set-title', (_, title) => {
+  if (mainWindow && title) mainWindow.setTitle(title);
+});
+
 ipcMain.on('window:minimize', () => {
   if (mainWindow) mainWindow.minimize();
 });

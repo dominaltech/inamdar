@@ -87,55 +87,116 @@ export default function ThermalPrintModal() {
             await new Promise(res => setTimeout(res, 45));
 
             const slip = stationSlips[i];
-            let heightMicrons = 0;
-            if (receiptRef.current) {
-              const rect = receiptRef.current.getBoundingClientRect();
-              if (rect && rect.height > 10) {
-                // 1 px = 264.58 microns. Add 8mm (8000 microns) cutter buffer
-                heightMicrons = Math.round((rect.height * 264.58) + 8000);
-              }
-            }
-            if (!heightMicrons) {
-              const itemCount = slip.items ? slip.items.length : 1;
-              heightMicrons = Math.max(45000, 38000 + (itemCount * 6500));
-            }
-
             await window.electronAPI.directPrint({
               silent: true,
-              width: 76000, // Exact 7.6cm thermal receipt width
-              height: heightMicrons,
+              printType: 'KOT',
               station: slip.station,
+              stationLabel: slip.label,
+              items: slip.items,
+              data: printData.data,
+              width: 78000,
             });
           }
         } else if (isElectron) {
           // Single Unified Bill (Cash Memo), Cancellation KOT, or single-station KOT
-          await new Promise(res => setTimeout(res, 45));
-
-          let heightMicrons = 0;
-          if (receiptRef.current) {
-            const rect = receiptRef.current.getBoundingClientRect();
-            if (rect && rect.height > 10) {
-              // Exact measured rendered DOM height in microns + 8mm buffer
-              heightMicrons = Math.round((rect.height * 264.58) + 8000);
-            }
-          }
-          if (!heightMicrons) {
-            const itemCount = printData.type === 'BILL'
-              ? (printData.data.items?.length || 1)
-              : (printData.data.cancelledItem ? 1 : (stationSlips[0]?.items?.length || printData.data.items?.length || 1));
-            heightMicrons = Math.max(50000, 42000 + (itemCount * 6500));
-          }
+          await new Promise(res => setTimeout(res, 50));
 
           await window.electronAPI.directPrint({
             silent: true,
-            width: 76000, // Exact 7.6cm thermal receipt width
-            height: heightMicrons,
+            printType: printData.type,
+            data: printData.data,
+            station: stationSlips[0]?.station,
+            stationLabel: stationSlips[0]?.label,
+            items: stationSlips[0]?.items || printData.data?.items,
+            width: 78000,
           });
-        } else if (typeof window !== 'undefined' && window.__INAMDAR_FORCE_BROWSER_PRINT__) {
-          window.print();
+        } else if (typeof window !== 'undefined') {
+          // Live Localhost / Browser mode:
+          // 1. Try local ESC/POS print bridge (works for localhost & live site via port 18181 or /api/print)
+          let printedViaBridge = false;
+          const endpoints = [
+            'http://127.0.0.1:18181/print',
+            '/api/print'
+          ];
+
+          for (const ep of endpoints) {
+            try {
+              if (printData.type === 'KOT' && stationSlips.length > 1) {
+                for (let i = 0; i < stationSlips.length; i++) {
+                  const slip = stationSlips[i];
+                  await fetch(ep, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      printType: 'KOT',
+                      station: slip.station,
+                      stationLabel: slip.label,
+                      items: slip.items,
+                      data: printData.data,
+                    }),
+                    signal: AbortSignal.timeout(2000)
+                  });
+                }
+                printedViaBridge = true;
+                break;
+              } else {
+                const res = await fetch(ep, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    printType: printData.type,
+                    data: printData.data,
+                    station: stationSlips[0]?.station,
+                    stationLabel: stationSlips[0]?.label,
+                    items: stationSlips[0]?.items || printData.data?.items,
+                  }),
+                  signal: AbortSignal.timeout(1500)
+                });
+                if (res.ok) {
+                  const json = await res.json();
+                  if (json.success) {
+                    printedViaBridge = true;
+                    break;
+                  }
+                }
+              }
+            } catch {
+              // Try next endpoint or fallback
+            }
+          }
+
+          if (printedViaBridge) {
+            // Instant ESC/POS print succeeded!
+            await new Promise(res => setTimeout(res, 60));
+          } else {
+            // 2. Fallback to standard browser print dialog
+            await new Promise(res => setTimeout(res, 120));
+
+            await new Promise((resolve) => {
+              let finished = false;
+              const handleAfterPrint = () => {
+                if (finished) return;
+                finished = true;
+                window.removeEventListener('afterprint', handleAfterPrint);
+                resolve();
+              };
+
+              window.addEventListener('afterprint', handleAfterPrint);
+
+              try {
+                window.print();
+              } catch (err) {
+                console.warn('[ThermalPrint] window.print error:', err);
+                handleAfterPrint();
+              }
+
+              // Fallback timeout in case browser does not support or fire afterprint
+              setTimeout(handleAfterPrint, 15000);
+            });
+          }
         }
-      } catch {
-        // Silent exception handling to guarantee no console noise or blocking alerts
+      } catch (err) {
+        console.error('[ThermalPrint Modal Error]', err);
       }
 
       if (!isCancelled) {
@@ -228,43 +289,33 @@ export default function ThermalPrintModal() {
                 <div
                   key={`kot-${stn.station}-${idx}`}
                   className={`thermal-receipt thermal-receipt-printable ${!isLastSlip ? 'thermal-slip-break' : ''}`}
-                  style={{ marginBottom: '16px' }}
+                  style={{ marginBottom: '0px', padding: '0 3mm' }}
                   data-station={stn.station}
                 >
-                  <div style={{ textAlign: 'center', fontSize: '18px', fontWeight: 'bold', letterSpacing: '1.5px', color: '#000000' }}>
-                    {stn.station === 'KITCHEN' ? 'KITCHEN' : stn.station === 'DESSERT' ? 'DESSERTS / PANTRY' : 'BEVERAGES / PANTRY'}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontWeight: 'bold', color: '#000000' }}>
+                    <span style={{ fontSize: '15px' }}>T No. {data.tableNo}</span>
+                    <span style={{ fontSize: '15px' }}>E: {data.employee || 'COUNTER'}</span>
+                    <span style={{ fontSize: '11px' }}>T:SERVER</span>
                   </div>
-                  <div style={{ textAlign: 'center', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#000000' }}>
-                    {data.section || 'AC'}
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold', color: '#000000' }}>
-                    <span>T No. {data.tableNo}</span>
-                    <span>E: {data.employee || 'COUNTER'}</span>
-                    <span>T:SERVER</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold', color: '#000000', borderBottom: '1px dashed #000', paddingBottom: '4px', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '12px', fontWeight: 'bold', color: '#000000', paddingBottom: '4px', marginBottom: '4px' }}>
                     <span>Ord No: {data.ordNo}</span>
                     <span>Dt:{data.date}</span>
-                    <span>Time:{data.time}</span>
+                    <span>Time:<span style={{ fontSize: '15px' }}>{data.time}</span></span>
                   </div>
 
                   {/* Station Items list */}
-                  <div style={{ lineHeight: '1.35', marginBottom: '8px' }}>
+                  <div style={{ lineHeight: '1.25', marginBottom: '4px' }}>
                     {stn.items.map((it, itemIdx) => (
-                      <div key={itemIdx} style={{ display: 'flex', gap: '10px', fontSize: '13px', fontWeight: 'bold', color: '#000000', padding: '2px 0' }}>
-                        <span style={{ width: '22px', textAlign: 'right', fontWeight: 'bold', color: '#000000' }}>{it.qty}</span>
+                      <div key={itemIdx} style={{ display: 'flex', gap: '8px', fontSize: '15px', fontWeight: 'bold', color: '#000000', padding: '1px 0' }}>
+                        <span style={{ width: '22px', textAlign: 'left', fontWeight: 'bold', color: '#000000' }}>{it.qty}</span>
                         <span style={{ flex: 1, fontWeight: 'bold', color: '#000000' }}>{it.name}</span>
                       </div>
                     ))}
                   </div>
 
-                  <div style={{ borderTop: '1px dashed #000', paddingTop: '4px', marginTop: '6px', fontSize: '13px', fontWeight: 'bold', color: '#000000' }}>
-                    Total Items : {totalStationQty}
-                  </div>
-
-                  <div style={{ marginTop: '10px', fontSize: '15px', fontWeight: 'bold', color: '#000000' }}>
-                    Ord: {data.ordNo}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: '2px', marginTop: '4px', fontSize: '12.5px', fontWeight: 'bold', color: '#000000' }}>
+                    <span>Total Items : {stn.items.length || totalStationQty}</span>
+                    <span>Ord: <span style={{ fontSize: '16px' }}>{data.ordNo}</span></span>
                   </div>
                 </div>
               );
@@ -274,7 +325,7 @@ export default function ThermalPrintModal() {
 
         {/* 3. Customer Cash Memo Bill Slip - Single Unified Bill (Strict Category Ordering, Centered 7.6cm Width, Crisp Dark Black) */}
         {type === 'BILL' && (
-          <div className="thermal-receipt thermal-receipt-printable">
+          <div className="thermal-receipt thermal-receipt-printable" style={{ padding: '0 3mm' }}>
             <div style={{ textAlign: 'center', fontSize: '19px', fontWeight: 'bold', letterSpacing: '1px', color: '#000000' }}>
               INAMDAR
             </div>
@@ -282,18 +333,18 @@ export default function ThermalPrintModal() {
               Restaurant &amp; Takeaway
             </div>
             <div style={{ textAlign: 'center', fontSize: '11px', fontWeight: 'bold', color: '#000000', marginTop: '2px' }}>
-              Square One Apartment's, Near Civil Chowk
+              Square One Apartment's,Near Civil Chowk
             </div>
             <div style={{ textAlign: 'center', fontSize: '11px', fontWeight: 'bold', color: '#000000', marginBottom: '4px' }}>
-              In Front of Court, Solapur 413001
+              In Front of Court,Solapur 413001
             </div>
             <div style={{ textAlign: 'center', borderTop: '1px dashed #000', borderBottom: '1px dashed #000', padding: '3px 0', margin: '4px 0', fontSize: '12.5px', fontWeight: 'bold', color: '#000000' }}>
-              ----- Cash Memo -----
+              -------------- Cash Memo --------------
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold', color: '#000000' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '12px', fontWeight: 'bold', color: '#000000' }}>
               <span>Date : {data.date}</span>
-              <span style={{ fontSize: '12.5px' }}>Bill No. : {data.billNo}</span>
+              <span>Bill No. : <span style={{ fontSize: '16px' }}>{data.billNo}</span></span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold', color: '#000000', borderBottom: '1px dashed #000', paddingBottom: '3px', marginBottom: '5px' }}>
               <span>T.No.: {data.tableNo}</span>
@@ -312,15 +363,18 @@ export default function ThermalPrintModal() {
               </thead>
               <tbody>
                 {(data.items || []).map((row, idx) => {
-                  const rowAmt = Number(row.amount !== undefined ? row.amount : ((row.qty || 1) * (row.rate || 0))).toFixed(0);
-                  const rowRate = Number(row.rate ?? 0).toFixed(0);
+                  const rowQty = Number(row.qty) || 1;
+                  const rowRateVal = Number(row.rate) || (row.amount && rowQty ? Math.round(Number(row.amount) / rowQty) : 0);
+                  const rowAmtVal = (Number(row.amount) > 0 && !isNaN(Number(row.amount))) ? Number(row.amount) : (rowQty * rowRateVal);
+                  const rowAmt = rowAmtVal.toFixed(0);
+                  const rowRate = rowRateVal.toFixed(0);
                   return (
                     <tr key={idx} style={{ lineHeight: '1.3', fontWeight: 'bold', color: '#000000' }}>
                       <td style={{ padding: '2px 0', wordBreak: 'break-word', fontWeight: 'bold', color: '#000000', fontSize: '12px' }}>
                         {row.name}
                       </td>
                       <td style={{ textAlign: 'right', verticalAlign: 'top', fontWeight: 'bold', color: '#000000', fontSize: '12px' }}>
-                        {row.qty}
+                        {rowQty}
                       </td>
                       <td style={{ textAlign: 'right', verticalAlign: 'top', fontWeight: 'bold', color: '#000000', fontSize: '12px' }}>
                         {rowRate}
@@ -335,25 +389,41 @@ export default function ThermalPrintModal() {
             </table>
 
             {/* Total Line: <TotalItems>/<TotalQty>/<Pax> Total : <TotalAmount> (Tightly Connected) */}
-            <div style={{
-              borderTop: '1px dashed #000',
-              borderBottom: '1px dashed #000',
-              padding: '4px 0',
-              margin: '5px 0',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: '12px',
-              fontWeight: 'bold',
-              color: '#000000'
-            }}>
-              <span>
-                {data.totalItems || (data.items || []).length}/{data.totalQty || (data.items || []).reduce((s, i) => s + (i.qty || 1), 0)}/{data.pax || 2}
-              </span>
-              <span style={{ fontSize: '14.5px', fontWeight: 'bold', color: '#000000' }}>
-                Total : {Number(data.totalAmount ?? data.netAmount ?? 0).toFixed(0)}
-              </span>
-            </div>
+            {(() => {
+              const computedItemsTotal = (data.items || []).reduce((sum, it) => {
+                const q = Number(it.qty) || 1;
+                const r = Number(it.rate) || 0;
+                const a = (Number(it.amount) > 0 && !isNaN(Number(it.amount))) ? Number(it.amount) : (q * r);
+                return sum + a;
+              }, 0);
+              const rawTotal = Number(data.totalAmount ?? data.amount ?? data.netAmount ?? data.total);
+              const finalTotal = (rawTotal > 0 && !isNaN(rawTotal)) ? rawTotal : computedItemsTotal;
+              const totalItems = data.totalItems || (data.items || []).length;
+              const totalQty = data.totalQty || (data.items || []).reduce((s, i) => s + (Number(i.qty) || 1), 0);
+              const pax = data.pax || 2;
+
+              return (
+                <div style={{
+                  borderTop: '1px dashed #000',
+                  borderBottom: '1px dashed #000',
+                  padding: '4px 0',
+                  margin: '5px 0',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  color: '#000000'
+                }}>
+                  <span>
+                    {totalItems}/{totalQty}/{pax}
+                  </span>
+                  <span style={{ fontSize: '12.5px', fontWeight: 'bold', color: '#000000' }}>
+                    Total : <span style={{ fontSize: '17px' }}>{Math.round(finalTotal)}</span>
+                  </span>
+                </div>
+              );
+            })()}
 
             {/* Footer */}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 'bold', color: '#000000', marginTop: '3px' }}>
@@ -371,7 +441,7 @@ export default function ThermalPrintModal() {
               TRY OUR JUICES
             </div>
 
-            <div style={{ textAlign: 'center', fontSize: '12px', fontWeight: 'bold', color: '#000000', marginTop: '2px' }}>
+            <div style={{ textAlign: 'left', fontSize: '12px', fontWeight: 'bold', color: '#000000', marginTop: '2px' }}>
               {data.section || 'AC'}
             </div>
           </div>

@@ -184,16 +184,19 @@ REPORT_SECTIONS.forEach(sec => {
   });
 });
 
-// Helper: Normalize date string YYYY-MM-DD or DD/MM/YYYY
+// Helper: Normalize date string YYYY-MM-DD or DD/MM/YYYY or DD/MM/YY
 function parseDateComparable(dStr) {
   if (!dStr) return '';
-  if (dStr.includes('/')) {
-    const parts = dStr.split('/');
+  const clean = String(dStr).trim();
+  if (clean.includes('/')) {
+    const parts = clean.split('/');
     if (parts.length === 3) {
-      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+      const rawY = parts[2].slice(0, 4);
+      const yr = rawY.length === 2 ? `20${rawY}` : rawY;
+      return `${yr}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
     }
   }
-  return dStr.slice(0, 10);
+  return clean.slice(0, 10);
 }
 
 function filterByDate(dateVal, fromDate, toDate) {
@@ -613,17 +616,29 @@ export function generateReportDataset(reportId, dataContext, filters = {}) {
     case 'B3': // Cashier Report
     case 'C2': {
       const map = {};
-      dailyTransactions.forEach(t => {
-        const c = t.cashier_name || '1. Operator';
+      const sourceEntries = (dailyTransactions && dailyTransactions.length > 0)
+        ? dailyTransactions.map(t => ({
+            cashier: t.cashier_name || '1. Operator',
+            amount: Number(t.amount || 0),
+            mode: (t.payment_mode || 'CASH').toUpperCase(),
+          }))
+        : filteredBills.map(b => ({
+            cashier: b.waiter || '1 COUNTER',
+            amount: Number(b.amount || b.totalAmount || 0),
+            mode: (b.paymentMode || 'CASH').toUpperCase(),
+          }));
+
+      sourceEntries.forEach(t => {
+        const c = t.cashier;
         if (!map[c]) {
           map[c] = { cashier: c, cash: 0, upi: 0, card: 0, others: 0, total: 0, txCount: 0 };
         }
-        const amt = Number(t.amount || 0);
-        const m = (t.payment_mode || '').toUpperCase();
+        const amt = t.amount;
+        const m = t.mode;
         map[c].txCount += 1;
         map[c].total += amt;
         if (m === 'CASH') map[c].cash += amt;
-        else if (m === 'UPI') map[c].upi += amt;
+        else if (m === 'UPI' || m === 'GPAY' || m === 'PHONEPE' || m === 'ONLINE') map[c].upi += amt;
         else if (m === 'CARD' || m === 'DEBIT CARD') map[c].card += amt;
         else map[c].others += amt;
       });
@@ -679,6 +694,47 @@ export function generateReportDataset(reportId, dataContext, filters = {}) {
         ],
         rows,
         summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.balance), 0) }
+      };
+    }
+
+    case 'B7': // Pay Type Wise Item Sales
+    case 'D13': {
+      const map = {};
+      filteredBills.forEach(b => {
+        const mode = (b.paymentMode || 'CASH').toUpperCase();
+        (b.items || []).forEach(it => {
+          const key = `${mode}__${it.code || it.name}`;
+          const qty = Number(it.qty || 1);
+          const amt = Number(it.amount || (qty * Number(it.rate || 0)));
+          if (!map[key]) {
+            map[key] = { mode, code: it.code || '-', name: it.name || 'Dish', qty: 0, amount: 0 };
+          }
+          map[key].qty += qty;
+          map[key].amount += amt;
+        });
+      });
+
+      const rows = Object.values(map)
+        .map(r => ({
+          mode: r.mode,
+          code: r.code,
+          name: r.name,
+          qty: r.qty,
+          amount: r.amount.toFixed(2),
+        }))
+        .filter(r => !sTerm || r.name.toLowerCase().includes(sTerm) || r.mode.toLowerCase().includes(sTerm))
+        .sort((a, b) => Number(b.amount) - Number(a.amount));
+
+      return {
+        columns: [
+          { key: 'mode', label: 'Payment Mode', align: 'center' },
+          { key: 'code', label: 'Code', align: 'center' },
+          { key: 'name', label: 'Dish Name', align: 'left' },
+          { key: 'qty', label: 'Qty Sold', align: 'center' },
+          { key: 'amount', label: 'Amount (₹)', align: 'right' }
+        ],
+        rows,
+        summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.amount), 0) }
       };
     }
 
@@ -832,6 +888,81 @@ export function generateReportDataset(reportId, dataContext, filters = {}) {
           { key: 'reason', label: 'Reason for Void', align: 'left' },
           { key: 'authorizedBy', label: 'Authorized By', align: 'center' },
           { key: 'time', label: 'Time', align: 'center' }
+        ],
+        rows,
+        summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.amount), 0) }
+      };
+    }
+
+    case 'D5': { // Pending / Live Running Tables
+      const rows = Object.values(tables || {})
+        .filter(t => t.items && t.items.some(it => it.qty > 0 && !it.isCancelled))
+        .map(t => {
+          const active = t.items.filter(it => it.qty > 0 && !it.isCancelled);
+          const amt = active.reduce((s, it) => s + Number(it.amount || (it.qty * it.rate) || 0), 0);
+          return {
+            table: t.id,
+            section: t.section === 'AC' ? 'GENERAL' : (t.section || 'GENERAL'),
+            waiter: t.waiter || '1 COUNTER',
+            items: active.length,
+            qty: active.reduce((s, it) => s + Number(it.qty || 1), 0),
+            amount: amt.toFixed(2),
+            status: 'RUNNING',
+          };
+        })
+        .filter(r => !sTerm || String(r.table).toLowerCase().includes(sTerm));
+
+      return {
+        columns: [
+          { key: 'table', label: 'Table No', align: 'center' },
+          { key: 'section', label: 'Hall / Section', align: 'center' },
+          { key: 'waiter', label: 'Captain / Waiter', align: 'left' },
+          { key: 'items', label: 'Dishes', align: 'center' },
+          { key: 'qty', label: 'Total Qty', align: 'center' },
+          { key: 'status', label: 'Status', align: 'center' },
+          { key: 'amount', label: 'Pending Amt (₹)', align: 'right' }
+        ],
+        rows,
+        summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.amount), 0) }
+      };
+    }
+
+    case 'D8':
+    case 'D9':
+    case 'G3':
+    case 'G4': { // Employees Item Sales
+      const map = {};
+      filteredBills.forEach(b => {
+        const emp = b.waiter || '1 COUNTER';
+        (b.items || []).forEach(it => {
+          const key = `${emp}__${it.code || it.name}`;
+          const qty = Number(it.qty || 1);
+          const amt = Number(it.amount || (qty * Number(it.rate || 0)));
+          if (!map[key]) {
+            map[key] = { employee: emp, code: it.code || '-', name: it.name || 'Dish', qty: 0, amount: 0 };
+          }
+          map[key].qty += qty;
+          map[key].amount += amt;
+        });
+      });
+      const rows = Object.values(map)
+        .map(r => ({
+          employee: r.employee,
+          code: r.code,
+          name: r.name,
+          qty: r.qty,
+          amount: r.amount.toFixed(2),
+        }))
+        .filter(r => !sTerm || r.name.toLowerCase().includes(sTerm) || r.employee.toLowerCase().includes(sTerm))
+        .sort((a, b) => Number(b.amount) - Number(a.amount));
+
+      return {
+        columns: [
+          { key: 'employee', label: 'Staff / Employee', align: 'left' },
+          { key: 'code', label: 'Code', align: 'center' },
+          { key: 'name', label: 'Dish Name', align: 'left' },
+          { key: 'qty', label: 'Qty Sold', align: 'center' },
+          { key: 'amount', label: 'Sales (₹)', align: 'right' }
         ],
         rows,
         summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.amount), 0) }
@@ -1024,50 +1155,55 @@ export function generateReportDataset(reportId, dataContext, filters = {}) {
     }
 
     // -------------------------------------------------------------
-    // K: MMS (Material Management System & Inventory)
+    // K: MMS (Live Recipe Consumption & Kitchen Item Movement)
     // -------------------------------------------------------------
     case 'K1': // Purchase
     case 'K8': // Stock Position
     case 'K9': // Reorder
     case 'K3': { // Consumption
-      // Live consumption computed from all items sold across billed orders
+      // Live consumption computed strictly from real billed items (zero hardcoded placeholder stock)
       const dishSalesMap = {};
       filteredBills.forEach(b => {
         (b.items || []).forEach(it => {
           const c = String(it.code || '');
-          dishSalesMap[c] = (dishSalesMap[c] || 0) + Number(it.qty || 1);
+          if (!dishSalesMap[c]) {
+            dishSalesMap[c] = { qty: 0, revenue: 0, orders: 0 };
+          }
+          const q = Number(it.qty || 1);
+          const a = Number(it.amount || (q * Number(it.rate || 0)));
+          dishSalesMap[c].qty += q;
+          dishSalesMap[c].revenue += a;
+          dishSalesMap[c].orders += 1;
         });
       });
 
       const rows = (menuItems || []).map(m => {
         const code = String(m.code);
-        const consumed = dishSalesMap[code] || 0;
-        const initialStock = 50;
-        const closing = Math.max(0, initialStock - consumed);
-        const unit = 'PORTIONS';
+        const stat = dishSalesMap[code] || { qty: 0, revenue: 0, orders: 0 };
         return {
-          code: `RAW-${code}`,
-          item: `${m.name} Kitchen Inventory`,
-          opening: `${initialStock} ${unit}`,
-          consumed: `${consumed} ${unit}`,
-          closing: `${closing} ${unit}`,
-          reorderLevel: `10 ${unit}`,
-          status: closing <= 10 ? 'REORDER REQUIRED' : 'SUFFICIENT'
+          code: code,
+          item: m.name,
+          category: m.category || 'MENU',
+          consumed: stat.qty,
+          ordersCount: stat.orders,
+          revenue: stat.revenue.toFixed(2),
+          status: stat.qty > 0 ? 'ACTIVE DEMAND' : 'NO SALES'
         };
-      }).filter(r => !sTerm || r.item.toLowerCase().includes(sTerm));
+      }).filter(r => !sTerm || r.item.toLowerCase().includes(sTerm) || r.code.includes(sTerm))
+        .sort((a, b) => b.consumed - a.consumed);
 
       return {
         columns: [
-          { key: 'code', label: 'Item Code', align: 'center' },
-          { key: 'item', label: 'Live Recipe Inventory', align: 'left' },
-          { key: 'opening', label: 'Batch Opening', align: 'center' },
-          { key: 'consumed', label: 'Actual Consumed', align: 'center' },
-          { key: 'closing', label: 'Closing In-Hand', align: 'center' },
-          { key: 'reorderLevel', label: 'Reorder Point', align: 'center' },
-          { key: 'status', label: 'Stock Status', align: 'center' }
+          { key: 'code', label: 'Code', align: 'center' },
+          { key: 'item', label: 'Menu / Kitchen Item', align: 'left' },
+          { key: 'category', label: 'Category', align: 'left' },
+          { key: 'consumed', label: 'Actual Sold Qty', align: 'center' },
+          { key: 'ordersCount', label: 'Bill Appearances', align: 'center' },
+          { key: 'revenue', label: 'Revenue (₹)', align: 'right' },
+          { key: 'status', label: 'Movement Status', align: 'center' }
         ],
         rows,
-        summary: { totalCount: rows.length, netAmount: 0 }
+        summary: { totalCount: rows.length, netAmount: rows.reduce((s, r) => s + Number(r.revenue), 0) }
       };
     }
 

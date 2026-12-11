@@ -16,7 +16,7 @@ async function run() {
 
   try {
     const result = await build({
-      targets: Platform.WINDOWS.createTarget(['portable'], Arch.x64),
+      targets: Platform.WINDOWS.createTarget(['nsis', 'portable'], Arch.x64),
       config: {
         appId: 'com.dominals.inamdarpos',
         productName: 'Inamdar Restaurant POS',
@@ -31,12 +31,28 @@ async function run() {
           'package.json'
         ],
         win: {
+          icon: path.join(__dirname, '../build/icon.ico'),
           target: [
+            {
+              target: 'nsis',
+              arch: ['x64']
+            },
             {
               target: 'portable',
               arch: ['x64']
             }
           ]
+        },
+        nsis: {
+          oneClick: false,
+          perMachine: true,
+          allowToChangeInstallationDirectory: true,
+          createDesktopShortcut: true,
+          createStartMenuShortcut: true,
+          installerIcon: path.join(__dirname, '../build/icon.ico'),
+          uninstallerIcon: path.join(__dirname, '../build/icon.ico'),
+          installerHeaderIcon: path.join(__dirname, '../build/icon.ico'),
+          artifactName: 'Inamdar-Restaurant-POS-Setup-1.0.0.exe'
         },
         portable: {
           artifactName: 'Inamdar-Restaurant-POS-Portable.exe'
@@ -53,17 +69,33 @@ async function run() {
     const generatedSetup = path.join(__dirname, '../dist-electron/Inamdar-Restaurant-POS-Setup-1.0.0.exe');
     const rootSetup = path.join(__dirname, '../Inamdar-Restaurant-POS-Setup-1.0.0.exe');
     if (fs.existsSync(generatedSetup)) {
-      fs.copyFileSync(generatedSetup, rootSetup);
-      const setupStat = fs.statSync(rootSetup);
-      console.log(`Copied Setup Installer to root: ${rootSetup} (${(setupStat.size / (1024 * 1024)).toFixed(1)} MB)`);
+      try {
+        fs.copyFileSync(generatedSetup, rootSetup);
+        const setupStat = fs.statSync(rootSetup);
+        console.log(`Copied Setup Installer to root: ${rootSetup} (${(setupStat.size / (1024 * 1024)).toFixed(1)} MB)`);
+      } catch (copyErr) {
+        if (copyErr.code === 'EBUSY') {
+          console.log(`Notice: Root Inamdar-Restaurant-POS-Setup-1.0.0.exe is in use. Freshly built executable is ready in: ${generatedSetup}`);
+        } else {
+          throw copyErr;
+        }
+      }
     }
 
     const generatedPortable = path.join(__dirname, '../dist-electron/Inamdar-Restaurant-POS-Portable.exe');
     const rootPortable = path.join(__dirname, '../Inamdar-Restaurant-POS-Portable.exe');
     if (fs.existsSync(generatedPortable)) {
-      fs.copyFileSync(generatedPortable, rootPortable);
-      const portStat = fs.statSync(rootPortable);
-      console.log(`Copied Portable Executable to root: ${rootPortable} (${(portStat.size / (1024 * 1024)).toFixed(1)} MB)`);
+      try {
+        fs.copyFileSync(generatedPortable, rootPortable);
+        const portStat = fs.statSync(rootPortable);
+        console.log(`Copied Portable Executable to root: ${rootPortable} (${(portStat.size / (1024 * 1024)).toFixed(1)} MB)`);
+      } catch (copyErr) {
+        if (copyErr.code === 'EBUSY') {
+          console.log(`Notice: Root Inamdar-Restaurant-POS-Portable.exe is currently open and in use. The freshly built executable is ready inside: ${generatedPortable}`);
+        } else {
+          throw copyErr;
+        }
+      }
     }
 
     console.log('====================================================');

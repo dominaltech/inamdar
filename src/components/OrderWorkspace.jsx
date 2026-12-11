@@ -69,8 +69,10 @@ export default function OrderWorkspace() {
   const [doubleEnterBadge, setDoubleEnterBadge] = useState(null);
   const doubleEnterTimerRef = useRef(null);
 
-  // Cash Memo item preview state
+  // Cash Memo item preview & running table dropdown state
   const [memoTableLoaded, setMemoTableLoaded] = useState(null);
+  const [showMemoDropdown, setShowMemoDropdown] = useState(false);
+  const [memoDropdownIdx, setMemoDropdownIdx] = useState(-1);
 
   // Selected item object from search
   const [selectedItem, setSelectedItem] = useState(null);
@@ -787,8 +789,41 @@ export default function OrderWorkspace() {
       return;
     }
 
+    // CASH_MEMO Mode: ArrowDown / ArrowUp navigates running tables dropdown
+    if (screenMode === 'CASH_MEMO' && !showSubTableMenu) {
+      if (e.key === 'ArrowDown' && runningSearchResults.length > 0) {
+        e.preventDefault();
+        setShowMemoDropdown(true);
+        setMemoDropdownIdx(prev => (prev + 1) % runningSearchResults.length);
+        return;
+      }
+      if (e.key === 'ArrowUp' && showMemoDropdown && runningSearchResults.length > 0) {
+        e.preventDefault();
+        setMemoDropdownIdx(prev => (prev <= 0 ? runningSearchResults.length - 1 : prev - 1));
+        return;
+      }
+      if (e.key === 'Escape' && showMemoDropdown) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowMemoDropdown(false);
+        setMemoDropdownIdx(-1);
+        return;
+      }
+    }
+
     if (e.key === 'Enter') {
       e.preventDefault();
+      // If user navigated inside Cash Memo running tables dropdown with Arrow keys, load that selected running table!
+      if (screenMode === 'CASH_MEMO' && showMemoDropdown && memoDropdownIdx >= 0 && runningSearchResults[memoDropdownIdx]) {
+        const chosenTbl = runningSearchResults[memoDropdownIdx];
+        switchTable(chosenTbl.id);
+        setTableInput(chosenTbl.id);
+        setMemoTableLoaded(chosenTbl.id);
+        setShowMemoDropdown(false);
+        setMemoDropdownIdx(-1);
+        return;
+      }
+
       const rawVal = e.target?.value !== undefined ? e.target.value : tableInput;
       const val = String(rawVal).trim().toUpperCase();
 
@@ -858,6 +893,8 @@ export default function OrderWorkspace() {
         switchTable(resolvedTableId);
         setTableInput(resolvedTableId);
         setMemoTableLoaded(resolvedTableId);
+        setShowMemoDropdown(false);
+        setMemoDropdownIdx(-1);
 
         if (!hasItems) {
           setMemoTableLoaded(null);
@@ -1156,6 +1193,21 @@ export default function OrderWorkspace() {
     return Boolean(hasActiveItems);
   };
 
+  const allRunningTablesList = Object.values(tables)
+    .filter(t => isRunningTable(t))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+
+  const runningSearchResults = (() => {
+    if (screenMode !== 'CASH_MEMO') return [];
+    const q = tableInput.trim().toUpperCase();
+    if (!q) return allRunningTablesList;
+    return allRunningTablesList.filter(t => {
+      const idMatch = String(t.id).toUpperCase().includes(q);
+      const custMatch = String(t.customerName || '').toUpperCase().includes(q);
+      return idMatch || custMatch;
+    });
+  })();
+
   const generalTableNums = Object.values(tables)
     .filter(t => (t.section === 'GENERAL' || t.section === 'AC') && isRunningTable(t) && !t.id.startsWith('0'))
     .map(t => t.id);
@@ -1341,6 +1393,10 @@ export default function OrderWorkspace() {
                       if (val !== memoTableLoaded) {
                         setMemoTableLoaded(null);
                       }
+                      if (screenMode === 'CASH_MEMO') {
+                        setShowMemoDropdown(true);
+                        setMemoDropdownIdx(-1);
+                      }
                       const cleanVal = val.trim().toUpperCase();
                       const tbl = tables[cleanVal];
                       const isRunning = tbl && (
@@ -1357,10 +1413,75 @@ export default function OrderWorkspace() {
                         setShowSubTableMenu(false);
                       }
                     }}
+                    onFocus={() => {
+                      if (screenMode === 'CASH_MEMO' && tableInput.trim().length > 0 && !memoTableLoaded) {
+                        setShowMemoDropdown(true);
+                      }
+                    }}
+                    onBlur={() => {
+                      setTimeout(() => setShowMemoDropdown(false), 180);
+                    }}
                     onKeyDown={handleTableKeyDown}
                     className="win-input"
                     style={{ width: '70px', height: '22px', textAlign: 'center', fontSize: '12px', fontWeight: 'bold' }}
                   />
+                  {/* Cash Memo Running Tables Search Dropdown */}
+                  {screenMode === 'CASH_MEMO' && showMemoDropdown && runningSearchResults.length > 0 && (
+                    <div
+                      id="cash-memo-running-dropdown"
+                      className="win-bevel-outset"
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        width: '250px',
+                        maxHeight: '190px',
+                        overflowY: 'auto',
+                        background: '#ffffff',
+                        zIndex: 920,
+                        border: '2px solid #0a246a',
+                        boxShadow: '2px 3px 8px rgba(0,0,0,0.35)',
+                      }}
+                    >
+                      <div style={{ padding: '2px 6px', fontSize: '10px', fontWeight: 'bold', background: '#d4d0c8', borderBottom: '1px solid #808080', color: '#0a246a' }}>
+                        Running Tables (↓/↑ Select, ↵ Load)
+                      </div>
+                      {runningSearchResults.map((rt, rIdx) => {
+                        const isHi = rIdx === memoDropdownIdx;
+                        const activeItems = (rt.items || []).filter(it => it.qty > 0 && !it.isCancelled);
+                        const rtAmt = activeItems.reduce((s, it) => s + Number(it.amount || (it.qty * it.rate) || 0), 0);
+                        const secText = rt.section === 'AC' ? 'GENERAL' : (rt.section || 'GENERAL');
+                        return (
+                          <div
+                            key={rt.id}
+                            data-testid={`memo-running-opt-${rt.id}`}
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              switchTable(rt.id);
+                              setTableInput(rt.id);
+                              setMemoTableLoaded(rt.id);
+                              setShowMemoDropdown(false);
+                              setMemoDropdownIdx(-1);
+                            }}
+                            style={{
+                              padding: '4px 6px',
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                              background: isHi ? '#0a246a' : 'transparent',
+                              color: isHi ? '#ffffff' : '#000000',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              borderBottom: '1px solid #ece9d8',
+                            }}
+                          >
+                            <span style={{ fontWeight: 'bold' }}>T-{rt.id} <span style={{ fontWeight: 'normal', opacity: 0.85 }}>({secText})</span></span>
+                            <span style={{ fontWeight: 'bold', color: isHi ? '#ffff99' : '#006600' }}>₹{rtAmt.toFixed(0)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div
                     id="subtable-badge-toggle"
                     onClick={() => {

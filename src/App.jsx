@@ -108,6 +108,96 @@ function PosAppContent() {
 }
 
 export default function App() {
+  const [activationState, setActivationState] = React.useState('CHECKING'); // 'CHECKING' | 'LOCKED' | 'ACTIVATED'
+  const [password, setPassword] = React.useState('');
+  const [error, setError] = React.useState('');
+
+  React.useEffect(() => {
+    let mounted = true;
+    async function verify() {
+      if (typeof window !== 'undefined' && window.electronAPI?.checkActivation) {
+        try {
+          const res = await window.electronAPI.checkActivation();
+          if (mounted) setActivationState(res?.activated ? 'ACTIVATED' : 'LOCKED');
+        } catch {
+          if (mounted) setActivationState('LOCKED');
+        }
+      } else {
+        if (mounted) setActivationState('ACTIVATED');
+      }
+    }
+    verify();
+    return () => { mounted = false; };
+  }, []);
+
+  const handleActivate = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!password.trim()) {
+      setError('Please enter the one-time activation password.');
+      return;
+    }
+    if (window.electronAPI?.activateApp) {
+      const res = await window.electronAPI.activateApp(password);
+      if (res?.success) {
+        setActivationState('ACTIVATED');
+      } else {
+        setError(res?.error || 'Invalid password!');
+      }
+    }
+  };
+
+  if (activationState === 'CHECKING') {
+    return (
+      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ece9d8', fontFamily: 'Tahoma, sans-serif', fontSize: '13px' }}>
+        Verifying license...
+      </div>
+    );
+  }
+
+  if (activationState === 'LOCKED') {
+    return (
+      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ece9d8', fontFamily: 'Tahoma, sans-serif' }}>
+        <div className="win-window" style={{ width: '400px', border: '2px solid #0054e3', background: '#ece9d8', boxShadow: '4px 4px 12px rgba(0,0,0,0.3)' }}>
+          <div className="win-titlebar" style={{ background: 'linear-gradient(90deg, #0054e3 0%, #3d95ff 100%)', color: '#fff', padding: '6px 10px', fontWeight: 'bold', fontSize: '12px' }}>
+            Dominal&apos;s POS — One-Time PC Activation
+          </div>
+          <form onSubmit={handleActivate} style={{ padding: '18px' }}>
+            <div style={{ fontSize: '12px', marginBottom: '12px', color: '#222', lineHeight: '1.5' }}>
+              <b>Inamdar Restaurant &amp; Takeaway, Solapur</b>
+              <br />
+              Enter the one-time activation password to unlock this PC. Once activated, it will open directly on this computer.
+            </div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', marginBottom: '4px' }}>
+              Activation Password:
+            </label>
+            <input
+              type="password"
+              autoFocus
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter activation password..."
+              style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #7f9db9', marginBottom: '10px', boxSizing: 'border-box' }}
+            />
+            {error && (
+              <div style={{ color: '#c00000', fontSize: '11px', fontWeight: 'bold', marginBottom: '10px' }}>
+                {error}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="submit"
+                style={{ padding: '6px 18px', fontSize: '12px', fontWeight: 'bold', background: '#0054e3', color: '#fff', border: '1px solid #003c9d', cursor: 'pointer' }}
+              >
+                Activate POS
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <PosProvider>
       <PosAppContent />

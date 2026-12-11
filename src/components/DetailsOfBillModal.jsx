@@ -1,5 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { usePos } from '../context/PosContext';
+
+function getTodayDateFormats() {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(now.getFullYear());
+  const yy = yyyy.slice(-2);
+  return {
+    short: `${dd}/${mm}/${yy}`,
+    full: `${dd}/${mm}/${yyyy}`,
+    iso: `${yyyy}-${mm}-${dd}`,
+  };
+}
 
 export default function DetailsOfBillModal() {
   const {
@@ -12,6 +25,38 @@ export default function DetailsOfBillModal() {
     triggerTableFocus,
     openSettleModal,
   } = usePos();
+
+  // Filter strictly to current business day's bills so each new day starts fresh from 0
+  const todaysBills = useMemo(() => {
+    const today = getTodayDateFormats();
+    let dayStartTs = 0;
+    try {
+      dayStartTs = Number(localStorage.getItem('inamdar_business_day_start') || '0');
+    } catch {}
+
+    return (allBills || []).filter((b) => {
+      const bDate = String(b.date || b.bill_date || '').trim();
+      const bCreatedAt = String(b.created_at || '').trim();
+
+      const matchesTodayDate =
+        bDate === today.short ||
+        bDate === today.full ||
+        bDate.startsWith(today.iso) ||
+        (!bDate && bCreatedAt.startsWith(today.iso));
+
+      if (!matchesTodayDate) return false;
+
+      if (dayStartTs > 0 && bCreatedAt) {
+        const billTs = Date.parse(bCreatedAt);
+        if (!isNaN(billTs) && billTs < dayStartTs) return false;
+      }
+      if (dayStartTs > 0 && b.createdAtTs && Number(b.createdAtTs) < dayStartTs) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [allBills]);
 
   const [selectedBillIndex, setSelectedBillIndex] = useState(0);
 
@@ -48,16 +93,16 @@ export default function DetailsOfBillModal() {
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        if (allBills.length > 0) {
-          setSelectedBillIndex(prev => (prev + 1) % allBills.length);
+        if (todaysBills.length > 0) {
+          setSelectedBillIndex(prev => (prev + 1) % todaysBills.length);
         }
         return;
       }
 
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (allBills.length > 0) {
-          setSelectedBillIndex(prev => (prev - 1 + allBills.length) % allBills.length);
+        if (todaysBills.length > 0) {
+          setSelectedBillIndex(prev => (prev - 1 + todaysBills.length) % todaysBills.length);
         }
         return;
       }
@@ -67,7 +112,7 @@ export default function DetailsOfBillModal() {
         e.preventDefault();
         e.stopPropagation();
         const numKey = e.key;
-        const foundIdx = allBills.findIndex(b => {
+        const foundIdx = todaysBills.findIndex(b => {
           const bNo = String(b.billNo || '');
           const bTbl = String(b.table || b.tableNo || '');
           return bNo === numKey || bNo.startsWith(numKey) || bTbl === numKey;
@@ -81,11 +126,11 @@ export default function DetailsOfBillModal() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [screenMode, allBills, selectedBillIndex, setScreenMode, setShowSettlementMenu, showSettlementMenu, batchSettleMode, triggerTableFocus, openSettleModal]);
+  }, [screenMode, todaysBills, selectedBillIndex, setScreenMode, setShowSettlementMenu, showSettlementMenu, batchSettleMode, triggerTableFocus, openSettleModal]);
 
   if (screenMode !== 'DETAILS_OF_BILL') return null;
 
-  const rawBill = allBills[selectedBillIndex] || {};
+  const rawBill = todaysBills[selectedBillIndex] || {};
   const currentBill = {
     billNo: rawBill.billNo || 0,
     table: rawBill.table || rawBill.tableNo || '',
@@ -211,14 +256,14 @@ export default function DetailsOfBillModal() {
                   </tr>
                 </thead>
                 <tbody>
-                  {allBills.length === 0 ? (
+                  {todaysBills.length === 0 ? (
                     <tr>
                       <td colSpan="7" style={{ textAlign: 'center', padding: '30px', color: '#999' }}>
-                        No bills recorded yet.
+                        No bills recorded today yet.
                       </td>
                     </tr>
                   ) : (
-                    allBills.map((b, idx) => {
+                    todaysBills.map((b, idx) => {
                       const isSelected = idx === selectedBillIndex;
                       const isUnsettled = !b.isSettled;
                       const rowTable = b.table || b.tableNo || '';

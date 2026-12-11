@@ -274,6 +274,16 @@ export function applySingleBillDelta(prevUnsettled, prevAllBills, billRow) {
   // 2. Update all bills list
   let nextAllBills = [...(prevAllBills || [])];
   const allIdx = nextAllBills.findIndex(b => String(b.billNo) === billNoStr);
+  const billItems = billRow.items || [];
+  const computedItemsSum = billItems.reduce((s, it) => {
+    const q = Number(it.qty) || 1;
+    const r = Number(it.rate) || 0;
+    const a = (Number(it.amount) > 0 && !isNaN(Number(it.amount))) ? Number(it.amount) : (q * r);
+    return s + a;
+  }, 0);
+  const rawTot = Number(billRow.total_amount ?? billRow.totalAmount ?? billRow.amount ?? 0);
+  const safeTotal = (rawTot > 0 && !isNaN(rawTot)) ? rawTot : computedItemsSum;
+
   const fullBillObj = {
     billNo: Number(billRow.bill_no),
     date: billRow.bill_date || new Date().toISOString().split('T')[0],
@@ -282,10 +292,13 @@ export function applySingleBillDelta(prevUnsettled, prevAllBills, billRow) {
     section: billRow.section,
     employeeNo: billRow.employee_no || '1',
     pax: billRow.pax || 2,
-    totalAmount: Number(billRow.total_amount),
+    amount: safeTotal,
+    totalAmount: safeTotal,
+    netAmount: safeTotal,
+    total: safeTotal,
     isSettled: isSettled,
     paymentMode: billRow.payment_mode || null,
-    items: billRow.items || [],
+    items: billItems,
   };
 
   if (allIdx >= 0) {

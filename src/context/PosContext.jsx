@@ -85,6 +85,15 @@ export function PosProvider({ children }) {
   // Cloud status
   const [isCloudConnected, setIsCloudConnected] = useState(isSupabaseConfigured());
 
+  // Set Window & App Header Title
+  useEffect(() => {
+    const title = `Dominal's POS - Inamdar Restaurant & Takeaway, Solapur - Software by Dominal Technology`;
+    document.title = title;
+    if (typeof window !== 'undefined' && window.electronAPI?.setTitle) {
+      window.electronAPI.setTitle(title);
+    }
+  }, [isCloudConnected]);
+
   // Local caching hydration (0ms boot)
   const [tables, setTables] = useState(getCachedTables);
   const [unsettledBills, setUnsettledBills] = useState(getCachedUnsettledBills);
@@ -1284,37 +1293,52 @@ export function PosProvider({ children }) {
 
     const aggregated = {};
     table.items.forEach(it => {
-      const code = it.code;
+      const code = String(it.code || it.name || Math.random());
+      const itemQty = Number(it.qty) || 1;
+      const itemRate = Number(it.rate) || (Number(it.amount) && itemQty ? Number(it.amount) / itemQty : 0);
+      const itemAmt = (it.amount !== undefined && !isNaN(Number(it.amount)) && Number(it.amount) > 0)
+        ? Number(it.amount)
+        : (itemQty * itemRate);
+
       if (!aggregated[code]) {
         const cat = it.category || 'UNCATEGORIZED';
         const catOrder = it.categoryOrder ?? (DYNAMIC_CATEGORY_ORDER[cat] || 99);
         aggregated[code] = {
-          code: it.code,
+          code: it.code || code,
           name: it.name,
           category: cat,
           categoryOrder: catOrder,
           qty: 0,
-          rate: it.rate,
+          rate: itemRate,
           amount: 0,
         };
       }
-      aggregated[code].qty += it.qty;
-      aggregated[code].amount += it.amount;
+      aggregated[code].qty += itemQty;
+      aggregated[code].amount += itemAmt;
+      if (!aggregated[code].rate && itemRate) {
+        aggregated[code].rate = itemRate;
+      }
     });
 
     const rawBillItems = Object.values(aggregated).filter(it => it.qty > 0);
     // Strict culinary course ordering: Soup -> Starters -> Main Course -> Biryani -> Drinks
     const billItems = sortItemsByCourse(rawBillItems);
-    const totalAmount = billItems.reduce((sum, it) => sum + it.amount, 0);
-    const totalQty = billItems.reduce((sum, it) => sum + it.qty, 0);
+    const totalAmount = billItems.reduce((sum, it) => {
+      const q = Number(it.qty) || 1;
+      const r = Number(it.rate) || 0;
+      const a = (Number(it.amount) > 0 && !isNaN(Number(it.amount))) ? Number(it.amount) : (q * r);
+      return sum + a;
+    }, 0);
+    const totalQty = billItems.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
 
     const memoSlip = {
       billNo: nextBillNo,
       date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }),
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
+      createdAtTs: Date.now(),
       table: tableId,
       tableNo: tableId,
-      section: table.section,
+      section: table.section || 'AC',
       customerName: table.customerName || '',
       customerPhone: table.customerPhone || '',
       employeeNo: '1',
@@ -1324,6 +1348,8 @@ export function PosProvider({ children }) {
       totalQty: totalQty,
       amount: totalAmount,
       totalAmount: totalAmount,
+      netAmount: totalAmount,
+      total: totalAmount,
       isSettled: false,
       paymentMode: null,
       settledAt: null,
@@ -1671,14 +1697,32 @@ export function PosProvider({ children }) {
 
   // Reprint past bill (Rule 15)
   const reprintBill = (billNumber) => {
-    const bill = pastBills.find(b => String(b.billNo) === String(billNumber));
+    const bill = pastBills.find(b => String(b.billNo) === String(billNumber)) ||
+                 allBills.find(b => String(b.billNo) === String(billNumber)) ||
+                 unsettledBills.find(b => String(b.billNo) === String(billNumber));
     if (bill) {
-      setPrintData({ type: 'BILL', data: bill });
+      const items = bill.items || [];
+      const computedTotal = items.reduce((s, it) => {
+        const q = Number(it.qty) || 1;
+        const r = Number(it.rate) || 0;
+        const a = (Number(it.amount) > 0 && !isNaN(Number(it.amount))) ? Number(it.amount) : (q * r);
+        return s + a;
+      }, 0);
+      const rawTotal = Number(bill.totalAmount ?? bill.amount ?? bill.netAmount ?? bill.total ?? 0);
+      const safeTotal = (rawTotal > 0 && !isNaN(rawTotal)) ? rawTotal : computedTotal;
+      const safeBill = {
+        ...bill,
+        totalAmount: safeTotal,
+        amount: safeTotal,
+        netAmount: safeTotal,
+        total: safeTotal,
+      };
+      setPrintData({ type: 'BILL', data: safeBill });
       return true;
     }
     setInfoDialog({
       title: "Reprint Error",
-      message: `Bill #${billNumber} not found in recent records!`,
+      message: `Bill #${billNumber} not found in records!`,
     });
     return false;
   };
@@ -1697,12 +1741,20 @@ export function PosProvider({ children }) {
     }
 
     if (window.confirm("Are you sure you want to perform End of Day Close? All daily counters will reset for the new day.")) {
+      try {
+        localStorage.setItem('inamdar_business_day_start', String(Date.now()));
+      } catch {}
       setKotCounter(1);
       setBillCounter(1);
+      setPastBills([]);
+      setDailyTransactions([]);
+      saveCachedPastBills([]);
+      saveCachedDailyTransactions([]);
+      saveCachedCounters(1, 1);
       closeDayInSupabase();
       setInfoDialog({
         title: "Day Closed Successfully",
-        message: "All accounts finalized. KOT Number and Bill Number have been reset to 1 for the new day.",
+        message: "All accounts finalized. KOT Number, Bill Number, and Details of Bill have been reset to 1 for the new day.",
       });
       return true;
     }

@@ -82,8 +82,6 @@ export default function LoginModal() {
         <div className="win-titlebar" style={{ background: 'linear-gradient(90deg, #1b62b7 0%, #4a90e2 100%)' }}>
           <div className="win-titlebar-title">
             <span>Login/Logout</span>
-            <span style={{ marginLeft: '12px', fontSize: '11px', opacity: 0.9 }}>[Terminal: Server]</span>
-            <span style={{ marginLeft: '12px', fontSize: '11px', opacity: 0.9 }}>[Computer: SERVER]</span>
           </div>
           <button className="win-close-btn" onClick={() => setShowLoginModal(false)}>✕</button>
         </div>

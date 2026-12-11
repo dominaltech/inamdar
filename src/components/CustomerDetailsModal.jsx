@@ -19,7 +19,9 @@ export default function CustomerDetailsModal({
 
   const wasShown = useRef(false);
   const onCancelRef = useRef(onCancel);
-  onCancelRef.current = onCancel;
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
 
   useEffect(() => {
     if (show) {

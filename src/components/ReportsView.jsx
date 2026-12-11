@@ -2,13 +2,13 @@
 // Authentic replica of reports_section.jpeg with live Supabase data analytics
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { usePos } from '../context/PosContext';
-import { REPORT_SECTIONS, REPORTS_BY_ID } from '../services/reportsService';
+import { REPORT_SECTIONS, REPORTS_BY_ID, generateReportDataset } from '../services/reportsService';
 import { fetchLiveReportsBundle } from '../services/supabaseService';
 import { IconCloud } from './common/Icons';
 import ReportDetailModal from './ReportDetailModal';
 
 export default function ReportsView() {
-  const { setScreenMode, allBills: contextBills, dailyTransactions: contextTx, tables, triggerTableFocus } = usePos();
+  const { setScreenMode, allBills: contextBills, dailyTransactions: contextTx, menuItems: contextMenuItems, tables, triggerTableFocus } = usePos();
 
   // Selected report ID (defaults to 'A1' Detailed Sales Summary)
   const [selectedReportId, setSelectedReportId] = useState('A1');
@@ -62,19 +62,44 @@ export default function ReportsView() {
     return () => { isMounted = false; };
   }, []);
 
-  // Combined context for report calculation
-  const dataContext = useMemo(() => ({
-    allBills: liveBundle.bills.length ? liveBundle.bills : contextBills,
-    dailyTransactions: liveBundle.dailyTransactions.length ? liveBundle.dailyTransactions : contextTx,
-    orderItems: liveBundle.orderItems,
-    kots: liveBundle.kots,
-    creditAccounts: liveBundle.creditAccounts,
-    menuItems: liveBundle.menuItems,
-    tables
-  }), [liveBundle, contextBills, contextTx, tables]);
+  // Combined context for report calculation (merge live Supabase + local session bills so nothing is ever missing)
+  const dataContext = useMemo(() => {
+    const billMap = new Map();
+    (liveBundle.bills || []).forEach(b => {
+      if (b && b.billNo) billMap.set(String(b.billNo), b);
+    });
+    (contextBills || []).forEach(b => {
+      if (b && b.billNo && !billMap.has(String(b.billNo))) {
+        billMap.set(String(b.billNo), b);
+      }
+    });
+    const mergedBills = Array.from(billMap.values());
+    const mergedMenu = (liveBundle.menuItems && liveBundle.menuItems.length > 0)
+      ? liveBundle.menuItems
+      : (contextMenuItems || []);
+
+    return {
+      allBills: mergedBills,
+      dailyTransactions: (liveBundle.dailyTransactions && liveBundle.dailyTransactions.length > 0) ? liveBundle.dailyTransactions : (contextTx || []),
+      orderItems: liveBundle.orderItems || [],
+      kots: liveBundle.kots || [],
+      creditAccounts: liveBundle.creditAccounts || [],
+      customers: liveBundle.customers || [],
+      menuItems: mergedMenu,
+      tables
+    };
+  }, [liveBundle, contextBills, contextTx, contextMenuItems, tables]);
+
+  // Live instant preview for currently selected report row
+  const selectedPreview = useMemo(() => {
+    const meta = REPORTS_BY_ID[selectedReportId] || { name: 'Report', code: selectedReportId };
+    const ds = generateReportDataset(selectedReportId, dataContext, { fromDate, toDate });
+    return { meta, ...ds };
+  }, [selectedReportId, dataContext, fromDate, toDate]);
 
   // Handle Exit / Close
   const handleClose = () => {
+    setShowDetailModal(false);
     setScreenMode('ORDER');
     triggerTableFocus?.();
   };
@@ -144,7 +169,7 @@ export default function ReportsView() {
         {/* Title Bar (Authentic Windows 98/2000 Menson's Bar) */}
         <div className="win-titlebar" style={{ height: '22px', padding: '1px 8px' }}>
           <div className="win-titlebar-title" style={{ fontSize: '11px', letterSpacing: '0.2px' }}>
-            <span>Dominal's POS - INAMDAR RESTAURANT &amp; TAKEAWAY, SOLAPUR [ Terminal : SERVER ]</span>
+            <span>Dominal's POS - INAMDAR RESTAURANT &amp; TAKEAWAY, SOLAPUR - Software by Dominal Technology</span>
           </div>
           <button
             className="win-close-btn"
@@ -291,6 +316,32 @@ export default function ReportsView() {
               maxItemsVisible={12}
             />
           </div>
+        </div>
+
+        {/* Live Instant Summary Bar for Selected Report */}
+        <div
+          style={{
+            background: '#fdf9ee',
+            borderTop: '1px solid #b4b0a2',
+            padding: '3px 12px',
+            fontSize: '11px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            color: '#222',
+            flexShrink: 0,
+          }}
+        >
+          <span>
+            Selected Report: <b style={{ color: '#0a246a' }}>[{selectedPreview.meta.id}] {selectedPreview.meta.name}</b>
+            {' '}— Live Records: <b>{selectedPreview.summary?.totalCount || 0}</b>
+            {selectedPreview.summary?.netAmount > 0 && (
+              <span> | Total: <b style={{ color: '#006600' }}>₹{Number(selectedPreview.summary.netAmount).toFixed(2)}</b></span>
+            )}
+          </span>
+          <span style={{ color: '#555', fontSize: '10px' }}>
+            Click <b>View (↵)</b> or Double-Click any report to inspect &amp; print full breakdown
+          </span>
         </div>
 
         {/* Bottom Filter & Actions Control Bar (exact match of screenshot) */}

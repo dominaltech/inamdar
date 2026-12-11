@@ -14,7 +14,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   directPrint: (options) =>
     ipcRenderer.invoke('app:direct-print', options),
 
-  // Window Controls
+  // Printers List & Status
+  getPrinters: () =>
+    ipcRenderer.invoke('app:get-printers'),
+
+  // Machine-Bound One-Time Activation
+  checkActivation: () =>
+    ipcRenderer.invoke('app:check-activation'),
+
+  activateApp: (password) =>
+    ipcRenderer.invoke('app:activate', { password }),
+
+  // Window Controls & Title
+  setTitle: (title) => ipcRenderer.send('window:set-title', title),
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   closeWindow: () => ipcRenderer.send('window:close'),

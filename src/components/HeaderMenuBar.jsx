@@ -14,6 +14,7 @@ export default function HeaderMenuBar() {
     setShowSettlementMenu,
     closeDay,
     openModal,
+    closeModal,
   } = usePos();
 
   const [activeMenu, setActiveMenu] = useState(null);
@@ -36,6 +37,10 @@ export default function HeaderMenuBar() {
   const handleMenuClick = (menuName) => {
     if (menuName === 'Reports') {
       setActiveMenu(null);
+      closeModal?.();
+      setIsCancelMode(false);
+      setShowLoginModal(false);
+      setShowShiftModal(false);
       setScreenMode('REPORTS');
       return;
     }
@@ -176,13 +181,6 @@ export default function HeaderMenuBar() {
 
   return (
     <div ref={menuRef} style={{ userSelect: 'none', background: '#ece9d8' }}>
-      {/* Application Title Bar without OS minimize/close buttons */}
-      <div className="win-titlebar" style={{ height: '22px', padding: '1px 8px' }}>
-        <div className="win-titlebar-title" style={{ fontSize: '11px', letterSpacing: '0.2px' }}>
-          <span>Dominal's POS - INAMDAR RESTAURANT &amp; TAKEAWAY, SOLAPUR [Terminal : Server] [Computer : SERVER]</span>
-        </div>
-      </div>
-
       {/* Classic Menu Bar (Zero Dummy Elements - All Working!) */}
       <div className="win-menubar" style={{ borderBottom: '1px solid #7f9db9' }}>
         {/* 1. Transaction */}
