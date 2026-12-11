@@ -226,6 +226,7 @@ export async function fetchLiveAllBills() {
       paymentMode: b.payment_mode,
       date: b.bill_date,
       time: b.bill_time,
+      created_at: b.created_at,
       customerName: b.customer_name || '',
       customerPhone: b.customer_phone || '',
       items: (b.items_json || []).map(it => ({
@@ -272,7 +273,17 @@ export async function fetchLiveDailyTransactions() {
   }
 }
 
-// 4. Fetch Daily Sequential Counters (KOT and Bill)
+const BUSINESS_DAY_EPOCH_MS = 1767225600000; // 2026-01-01T00:00:00Z
+
+export function getLocalTodayIsoDate() {
+  const now = new Date();
+  const yyyy = String(now.getFullYear());
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+// 4. Fetch Daily Sequential Counters (KOT and Bill) + Business Day Reset Metadata
 export async function fetchLiveCounters() {
   if (!isSupabaseConfigured()) return null;
 
@@ -286,10 +297,26 @@ export async function fetchLiveCounters() {
       return null;
     }
 
-    const result = { kotCounter: 1, billCounter: 1 };
+    const result = {
+      kotCounter: 1,
+      billCounter: 1,
+      lastResetDate: null,
+      businessDayStartTs: 0,
+    };
     (data || []).forEach(row => {
-      if (row.counter_key === 'daily_kot_counter') result.kotCounter = Number(row.counter_val);
-      if (row.counter_key === 'daily_bill_counter') result.billCounter = Number(row.counter_val);
+      if (row.counter_key === 'daily_kot_counter') {
+        result.kotCounter = Number(row.counter_val) || 1;
+        if (row.last_reset_date) result.lastResetDate = String(row.last_reset_date).slice(0, 10);
+      }
+      if (row.counter_key === 'daily_bill_counter') {
+        result.billCounter = Number(row.counter_val) || 1;
+        if (!result.lastResetDate && row.last_reset_date) {
+          result.lastResetDate = String(row.last_reset_date).slice(0, 10);
+        }
+      }
+      if (row.counter_key === 'business_day_start_sec' && Number(row.counter_val) > 0) {
+        result.businessDayStartTs = BUSINESS_DAY_EPOCH_MS + (Number(row.counter_val) * 1000);
+      }
     });
 
     return result;
@@ -635,15 +662,29 @@ export async function transferTableInSupabase(fromTableId, toTableId) {
   }
 }
 
-// 10. End of Day Close in Supabase (Reset Daily Counters)
-export async function closeDayInSupabase() {
+// 10. End of Day Close / New Day Reset in Supabase (Reset Daily Counters + Persist Business Day Start)
+export async function closeDayInSupabase(resetTs = Date.now()) {
   if (!isSupabaseConfigured()) return null;
 
   try {
+    const localToday = getLocalTodayIsoDate();
     await supabase
       .from('pos_counters')
-      .update({ counter_val: 1, last_reset_date: new Date().toISOString().split('T')[0] })
+      .update({ counter_val: 1, last_reset_date: localToday })
       .in('counter_key', ['daily_kot_counter', 'daily_bill_counter']);
+
+    // Persist business day reset timestamp across devices/reloads
+    const secSinceEpoch = Math.max(1, Math.floor((resetTs - BUSINESS_DAY_EPOCH_MS) / 1000));
+    await supabase
+      .from('pos_counters')
+      .upsert(
+        {
+          counter_key: 'business_day_start_sec',
+          counter_val: secSinceEpoch,
+          last_reset_date: localToday,
+        },
+        { onConflict: 'counter_key' }
+      );
 
     return true;
   } catch (err) {
@@ -998,6 +1039,7 @@ export async function fetchLiveReportsBundle() {
       paymentMode: b.payment_mode,
       date: b.bill_date,
       time: b.bill_time,
+      created_at: b.created_at,
       customerName: b.customer_name || '',
       customerPhone: b.customer_phone || '',
       created_at: b.created_at,

@@ -1728,7 +1728,6 @@ export default function OrderWorkspace() {
                           type="text"
                           readOnly
                           value={selectedItem?.name || ''}
-                          placeholder="Dish Name (Type Code e.g. 1, Acronym CTM/CB, or search)"
                           className="win-input"
                           style={{ width: '100%', height: '22px', background: '#f5f5f5', fontSize: '11px' }}
                         />

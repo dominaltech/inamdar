@@ -288,6 +288,7 @@ export function applySingleBillDelta(prevUnsettled, prevAllBills, billRow) {
     billNo: Number(billRow.bill_no),
     date: billRow.bill_date || new Date().toISOString().split('T')[0],
     time: billRow.bill_time || 'Just now',
+    created_at: billRow.created_at || new Date().toISOString(),
     tableNo: billRow.table_id,
     section: billRow.section,
     employeeNo: billRow.employee_no || '1',

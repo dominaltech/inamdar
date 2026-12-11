@@ -19,6 +19,8 @@ export default function DetailsOfBillModal() {
     screenMode,
     setScreenMode,
     allBills,
+    businessDayStart,
+    currentDayKey,
     setShowSettlementMenu,
     showSettlementMenu,
     batchSettleMode,
@@ -26,13 +28,15 @@ export default function DetailsOfBillModal() {
     openSettleModal,
   } = usePos();
 
-  // Filter strictly to current business day's bills so each new day starts fresh from 0
+  // Filter strictly to current business day's bills (after latest Close Day & 12:00 AM)
   const todaysBills = useMemo(() => {
     const today = getTodayDateFormats();
-    let dayStartTs = 0;
-    try {
-      dayStartTs = Number(localStorage.getItem('inamdar_business_day_start') || '0');
-    } catch {}
+    let dayStartTs = Number(businessDayStart || 0);
+    if (!dayStartTs) {
+      try {
+        dayStartTs = Number(localStorage.getItem('inamdar_business_day_start') || '0');
+      } catch {}
+    }
 
     return (allBills || []).filter((b) => {
       const bDate = String(b.date || b.bill_date || '').trim();
@@ -46,17 +50,16 @@ export default function DetailsOfBillModal() {
 
       if (!matchesTodayDate) return false;
 
-      if (dayStartTs > 0 && bCreatedAt) {
+      if (dayStartTs > 0 && b.createdAtTs) {
+        if (Number(b.createdAtTs) < dayStartTs) return false;
+      } else if (dayStartTs > 0 && bCreatedAt) {
         const billTs = Date.parse(bCreatedAt);
         if (!isNaN(billTs) && billTs < dayStartTs) return false;
-      }
-      if (dayStartTs > 0 && b.createdAtTs && Number(b.createdAtTs) < dayStartTs) {
-        return false;
       }
 
       return true;
     });
-  }, [allBills]);
+  }, [allBills, businessDayStart, currentDayKey]);
 
   const [selectedBillIndex, setSelectedBillIndex] = useState(0);
 

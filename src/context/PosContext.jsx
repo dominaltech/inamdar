@@ -38,6 +38,7 @@ import {
   cancelItemInSupabase,
   transferTableInSupabase,
   closeDayInSupabase,
+  getLocalTodayIsoDate,
   subscribeToSupabaseRealtime,
   upsertTableInSupabase,
   deleteTableInSupabase,
@@ -112,9 +113,64 @@ export function PosProvider({ children }) {
     return (s1.length > 0 && s1 === s2) || String(p1).trim() === String(p2).trim();
   };
 
-  const initialCounters = getCachedCounters();
+  const [currentDayKey, setCurrentDayKey] = useState(getLocalTodayIsoDate);
+  const currentDayKeyRef = useRef(currentDayKey);
+  const [businessDayStart, setBusinessDayStart] = useState(() => {
+    try {
+      return Number(localStorage.getItem('inamdar_business_day_start') || '0');
+    } catch {
+      return 0;
+    }
+  });
+
+  const initialCounters = (() => {
+    const base = getCachedCounters();
+    try {
+      const todayIso = getLocalTodayIsoDate();
+      const savedDay = localStorage.getItem('inamdar_active_date');
+      if (savedDay && savedDay !== todayIso) {
+        saveCachedCounters(1, 1);
+        saveCachedPastBills([]);
+        saveCachedDailyTransactions([]);
+        localStorage.setItem('inamdar_active_date', todayIso);
+        return { kotCounter: 1, billCounter: 1 };
+      }
+      if (!savedDay) {
+        localStorage.setItem('inamdar_active_date', todayIso);
+      }
+    } catch {}
+    return base;
+  })();
   const [kotCounter, setKotCounter] = useState(initialCounters.kotCounter);
   const [billCounter, setBillCounter] = useState(initialCounters.billCounter);
+
+  // Automatic 12:00 AM Midnight Rollover Watcher (resets Details of Bill, KOT & Bill counters to 1)
+  useEffect(() => {
+    const checkMidnightRollover = () => {
+      const latestIso = getLocalTodayIsoDate();
+      if (latestIso !== currentDayKeyRef.current) {
+        const nowTs = Date.now();
+        currentDayKeyRef.current = latestIso;
+        setCurrentDayKey(latestIso);
+        setBusinessDayStart(nowTs);
+        setKotCounter(1);
+        setBillCounter(1);
+        setPastBills([]);
+        setDailyTransactions([]);
+        try {
+          localStorage.setItem('inamdar_active_date', latestIso);
+          localStorage.setItem('inamdar_business_day_start', String(nowTs));
+        } catch {}
+        saveCachedCounters(1, 1);
+        saveCachedPastBills([]);
+        saveCachedDailyTransactions([]);
+        closeDayInSupabase(nowTs);
+      }
+    };
+
+    const timer = setInterval(checkMidnightRollover, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Settlement Menu & Batch Settle states (F12)
   const [showSettlementMenu, setShowSettlementMenu] = useState(false);
@@ -708,9 +764,38 @@ export function PosProvider({ children }) {
           saveCachedDailyTransactions(cloudTx);
         }
         if (cloudCounters) {
-          setKotCounter(cloudCounters.kotCounter);
-          setBillCounter(cloudCounters.billCounter);
-          saveCachedCounters(cloudCounters.kotCounter, cloudCounters.billCounter);
+          const todayIso = getLocalTodayIsoDate();
+          if (cloudCounters.businessDayStartTs > 0) {
+            setBusinessDayStart(prev => {
+              const merged = Math.max(prev, cloudCounters.businessDayStartTs);
+              try {
+                localStorage.setItem('inamdar_business_day_start', String(merged));
+              } catch {}
+              return merged;
+            });
+          }
+
+          if (cloudCounters.lastResetDate && cloudCounters.lastResetDate !== todayIso) {
+            // New calendar day after 12:00 AM: automatically reset counters to 1
+            const nowTs = Date.now();
+            setKotCounter(1);
+            setBillCounter(1);
+            setPastBills([]);
+            setDailyTransactions([]);
+            setBusinessDayStart(prev => Math.max(prev, nowTs));
+            saveCachedCounters(1, 1);
+            saveCachedPastBills([]);
+            saveCachedDailyTransactions([]);
+            try {
+              localStorage.setItem('inamdar_active_date', todayIso);
+              localStorage.setItem('inamdar_business_day_start', String(nowTs));
+            } catch {}
+            closeDayInSupabase(nowTs);
+          } else {
+            setKotCounter(cloudCounters.kotCounter);
+            setBillCounter(cloudCounters.billCounter);
+            saveCachedCounters(cloudCounters.kotCounter, cloudCounters.billCounter);
+          }
         }
         setIsCloudConnected(true);
       } catch (err) {
@@ -1741,8 +1826,11 @@ export function PosProvider({ children }) {
     }
 
     if (window.confirm("Are you sure you want to perform End of Day Close? All daily counters will reset for the new day.")) {
+      const nowTs = Date.now();
+      setBusinessDayStart(nowTs);
       try {
-        localStorage.setItem('inamdar_business_day_start', String(Date.now()));
+        localStorage.setItem('inamdar_business_day_start', String(nowTs));
+        localStorage.setItem('inamdar_active_date', getLocalTodayIsoDate());
       } catch {}
       setKotCounter(1);
       setBillCounter(1);
@@ -1751,7 +1839,7 @@ export function PosProvider({ children }) {
       saveCachedPastBills([]);
       saveCachedDailyTransactions([]);
       saveCachedCounters(1, 1);
-      closeDayInSupabase();
+      closeDayInSupabase(nowTs);
       setInfoDialog({
         title: "Day Closed Successfully",
         message: "All accounts finalized. KOT Number, Bill Number, and Details of Bill have been reset to 1 for the new day.",
@@ -1801,6 +1889,8 @@ export function PosProvider({ children }) {
       openSettleModal,
       settleBillWithPayment,
       closeDay,
+      businessDayStart,
+      currentDayKey,
       getNextParcelTable,
       triggerTableFocus,
       updateTableCustomer,

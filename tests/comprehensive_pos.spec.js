@@ -1068,7 +1068,7 @@ test.describe('Suite 5: Offline Storage, Reports & Day Close (Tests 096 - 105)',
         section: 'FAMILY AC',
         items: [{ code: '1', name: 'OLD BILL ITEM', qty: 1, rate: 350, amount: 350 }],
       };
-      localStorage.setItem('inamdar_pos_all_bills', JSON.stringify([yesterdayBill]));
+      localStorage.setItem('inamdar_all_bills', JSON.stringify([yesterdayBill]));
     });
 
     await page.reload();
@@ -1084,6 +1084,110 @@ test.describe('Suite 5: Offline Storage, Reports & Day Close (Tests 096 - 105)',
     await expect(page.locator('.win-titlebar-title', { hasText: 'Details of Bill No.' })).toBeVisible();
     // Yesterday's Bill #999 must NOT be shown in Details of Bill!
     await expect(page.locator('text=OLD BILL ITEM')).not.toBeVisible();
+  });
+
+  test('110. UI: Manual Close Day clears Details of Bill immediately and resets Bill/KOT counters to 1', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(800);
+
+    // Clear Supabase tables & bills so Close Day isn't blocked by earlier tests 107/108
+    await page.evaluate(async () => {
+      localStorage.setItem('inamdar_unsettled_bills', '[]');
+      localStorage.setItem('inamdar_tables', '{}');
+    });
+
+    // Inject a settled bill created 5 seconds ago for TODAY directly in cache & clean Supabase running state
+    const fsNode = require('fs');
+    const { createClient } = require('@supabase/supabase-js');
+    const env = fsNode.readFileSync('.env', 'utf-8');
+    const sbUrl = env.match(/VITE_SUPABASE_URL=(.*)/)[1].trim();
+    const sbKey = env.match(/VITE_SUPABASE_ANON_KEY=(.*)/)[1].trim();
+    const sb = createClient(sbUrl, sbKey);
+    await sb.from('order_items').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    await sb.from('bills').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    await sb.from('tables').update({ status: 'AVAILABLE', kot_nos: [], active_waiter: null }).neq('id', 'dummy');
+
+    await page.evaluate(() => {
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yy = String(now.getFullYear()).slice(-2);
+      const todayBill = {
+        billNo: 88,
+        date: `${dd}/${mm}/${yy}`,
+        table: '15',
+        amount: 220,
+        totalAmount: 220,
+        isSettled: true,
+        paymentMode: 'CASH',
+        section: 'GENERAL',
+        createdAtTs: Date.now() - 5000,
+        created_at: new Date(Date.now() - 5000).toISOString(),
+        items: [{ code: '1', name: 'CLOSE DAY CLEAR TEST ITEM', qty: 1, rate: 220, amount: 220 }],
+      };
+      localStorage.setItem('inamdar_all_bills', JSON.stringify([todayBill]));
+      localStorage.setItem('inamdar_unsettled_bills', '[]');
+      localStorage.setItem('inamdar_bill_counter', '89');
+      localStorage.setItem('inamdar_kot_counter', '89');
+    });
+
+    await page.reload();
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(400);
+
+    // Trigger Close Day via Transaction menu & accept confirm dialog
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('.win-menu-item', { hasText: 'Transaction' }).click();
+    await page.locator('.win-dropdown-row', { hasText: 'Close Day' }).click();
+    await page.waitForTimeout(300);
+
+    // Close the "Day Closed Successfully" dialog cleanly via its OK button
+    const okBtn = page.locator('.win-modal-backdrop button:has-text("OK")');
+    if (await okBtn.isVisible()) {
+      await okBtn.click();
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await page.waitForTimeout(200);
+
+    // Verify counters reset to 1
+    const billCtr = await page.evaluate(() => localStorage.getItem('inamdar_bill_counter'));
+    const kotCtr = await page.evaluate(() => localStorage.getItem('inamdar_kot_counter'));
+    expect(billCtr).toBe('1');
+    expect(kotCtr).toBe('1');
+
+    // Open Details of Bill -> must be empty (0 bills!)
+    await page.locator('.win-menu-item', { hasText: 'Transaction' }).click();
+    await page.locator('.win-dropdown-row', { hasText: 'Details of Bill' }).click();
+    await page.waitForTimeout(200);
+    await expect(page.locator('.win-titlebar-title', { hasText: 'Details of Bill No.' })).toBeVisible();
+    await expect(page.locator('text=No bills recorded today yet.')).toBeVisible();
+    await expect(page.locator('text=CLOSE DAY CLEAR TEST ITEM')).not.toBeVisible();
+  });
+
+  test('111. UI: Crossing 12:00 AM new calendar day automatically resets KOT & Bill counters to 1 on load', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('domcontentloaded');
+
+    // Simulate previous active date from yesterday with high counters
+    await page.evaluate(() => {
+      localStorage.setItem('inamdar_active_date', '2026-01-01');
+      localStorage.setItem('inamdar_bill_counter', '47');
+      localStorage.setItem('inamdar_kot_counter', '52');
+    });
+
+    await page.reload();
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(300);
+
+    const billCtr = await page.evaluate(() => localStorage.getItem('inamdar_bill_counter'));
+    const kotCtr = await page.evaluate(() => localStorage.getItem('inamdar_kot_counter'));
+    expect(billCtr).toBe('1');
+    expect(kotCtr).toBe('1');
   });
 
 });
