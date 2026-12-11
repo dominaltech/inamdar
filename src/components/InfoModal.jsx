@@ -1,31 +1,40 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import { usePos } from '../context/PosContext';
 
 export default function InfoModal() {
   const { infoDialog, setInfoDialog, triggerTableFocus } = usePos();
   const okBtnRef = useRef(null);
 
-  useEffect(() => {
-    if (infoDialog) {
-      setTimeout(() => {
-        okBtnRef.current?.focus();
-      }, 50);
-    }
-  }, [infoDialog]);
-
-  if (!infoDialog) return null;
-
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setInfoDialog(null);
     triggerTableFocus?.();
-  };
+  }, [setInfoDialog, triggerTableFocus]);
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' || e.key === 'Escape') {
-      e.preventDefault();
-      handleClose();
-    }
-  };
+  useEffect(() => {
+    if (!infoDialog) return;
+
+    const timer = setTimeout(() => {
+      okBtnRef.current?.focus();
+    }, 30);
+
+    const handleWindowKeyDown = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        handleClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', handleWindowKeyDown, true);
+    };
+  }, [infoDialog, handleClose]);
+
+  if (!infoDialog) return null;
 
   return (
     <div className="win-modal-backdrop" style={{ zIndex: 1300 }}>
@@ -64,7 +73,6 @@ export default function InfoModal() {
             className="win-btn"
             style={{ width: '80px', fontWeight: 'bold' }}
             onClick={handleClose}
-            onKeyDown={handleKeyDown}
           >
             OK
           </button>

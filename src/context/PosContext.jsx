@@ -755,7 +755,7 @@ export function PosProvider({ children }) {
           setUnsettledBills(cloudBills);
           saveCachedUnsettledBills(cloudBills);
         }
-        if (cloudAllBills && Array.isArray(cloudAllBills) && cloudAllBills.length > 0) {
+        if (cloudAllBills && Array.isArray(cloudAllBills)) {
           setAllBills(cloudAllBills);
           saveCachedAllBills(cloudAllBills);
         }
@@ -877,10 +877,10 @@ export function PosProvider({ children }) {
 
         setUnsettledBills(prevUnsettled => {
           setAllBills(prevAll => {
-            const { unsettledBills: nextU, allBills: nextA } = applySingleBillDelta(prevUnsettled, prevAll, billRow);
+            const { allBills: nextA } = applySingleBillDelta(prevUnsettled, prevAll, billRow);
             return nextA;
           });
-          const { unsettledBills: nextU } = applySingleBillDelta(prevUnsettled, allBills, billRow);
+          const { unsettledBills: nextU } = applySingleBillDelta(prevUnsettled, allBillsRef.current, billRow);
           return nextU;
         });
       }
@@ -1421,6 +1421,7 @@ export function PosProvider({ children }) {
       date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }),
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
       createdAtTs: Date.now(),
+      created_at: new Date().toISOString(),
       table: tableId,
       tableNo: tableId,
       section: table.section || 'AC',

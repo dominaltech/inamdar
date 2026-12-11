@@ -274,7 +274,16 @@ export function applySingleBillDelta(prevUnsettled, prevAllBills, billRow) {
   // 2. Update all bills list
   let nextAllBills = [...(prevAllBills || [])];
   const allIdx = nextAllBills.findIndex(b => String(b.billNo) === billNoStr);
-  const billItems = billRow.items || [];
+  const rawItems = Array.isArray(billRow.items) && billRow.items.length > 0
+    ? billRow.items
+    : (Array.isArray(billRow.items_json) ? billRow.items_json : []);
+  const billItems = rawItems.map(it => ({
+    code: it.code,
+    name: it.name,
+    qty: Number(it.qty) || 0,
+    rate: Number(it.rate) || 0,
+    amount: Number(it.amount ?? (Number(it.qty || 0) * Number(it.rate || 0))),
+  }));
   const computedItemsSum = billItems.reduce((s, it) => {
     const q = Number(it.qty) || 1;
     const r = Number(it.rate) || 0;
@@ -284,11 +293,13 @@ export function applySingleBillDelta(prevUnsettled, prevAllBills, billRow) {
   const rawTot = Number(billRow.total_amount ?? billRow.totalAmount ?? billRow.amount ?? 0);
   const safeTotal = (rawTot > 0 && !isNaN(rawTot)) ? rawTot : computedItemsSum;
 
+  const createdIso = billRow.created_at || new Date().toISOString();
   const fullBillObj = {
     billNo: Number(billRow.bill_no),
     date: billRow.bill_date || new Date().toISOString().split('T')[0],
     time: billRow.bill_time || 'Just now',
-    created_at: billRow.created_at || new Date().toISOString(),
+    created_at: createdIso,
+    createdAtTs: billRow.created_at ? Date.parse(billRow.created_at) : Date.now(),
     tableNo: billRow.table_id,
     section: billRow.section,
     employeeNo: billRow.employee_no || '1',

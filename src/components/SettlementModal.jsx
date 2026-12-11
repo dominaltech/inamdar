@@ -52,6 +52,7 @@ export default function SettlementModal() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setShowSettleModal(false);
         triggerTableFocus?.();
         return;
@@ -90,6 +91,7 @@ export default function SettlementModal() {
       if (e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         handleSettleConfirm(PAYMENT_MODES[selectedIndex].id);
         return;
       }
@@ -103,7 +105,6 @@ export default function SettlementModal() {
 
   const handleSettleConfirm = (modeId) => {
     settleBillWithPayment(settleTableId, modeId, settleBillData?.billNo);
-    triggerTableFocus?.();
   };
 
   return (

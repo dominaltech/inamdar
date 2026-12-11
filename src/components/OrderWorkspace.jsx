@@ -31,6 +31,13 @@ export default function OrderWorkspace() {
     printData,
     activeModal,
     showCancelModal,
+    infoDialog,
+    showSettleModal,
+    showSettlementMenu,
+    batchSettleMode,
+    showLoginModal,
+    showShiftModal,
+    showCancelAuthModal,
     updateTableCustomer,
     saveCustomer,
   } = usePos();
@@ -88,10 +95,16 @@ export default function OrderWorkspace() {
   const customInputRef = useRef(null);
   const cancelReasonRef = useRef(null);
 
-  // Synchronize table input and active table customer details
+  // Synchronize table input ONLY when activeTableId changes (do not wipe typed query on background Realtime table updates)
+  const prevActiveTableIdRef = useRef(activeTableId);
   useEffect(() => {
+    const activeChanged = prevActiveTableIdRef.current !== activeTableId;
+    prevActiveTableIdRef.current = activeTableId;
+
     if (activeTableId) {
-      setTableInput(activeTableId);
+      if (activeChanged) {
+        setTableInput(activeTableId);
+      }
       const isHomeDelivery = String(activeTableId).startsWith('00');
       const subMatch = !isHomeDelivery && String(activeTableId).match(/^[0-9]+([A-Z])$/);
       setActiveSubTable(subMatch ? subMatch[1] : '');
@@ -102,7 +115,7 @@ export default function OrderWorkspace() {
         setCustomerName(tbl.customerName || (extracted !== 'GUEST' ? extracted : ''));
         setCustomerPhone(tbl.customerPhone || '');
       }
-    } else {
+    } else if (activeChanged) {
       setTableInput('');
       setActiveSubTable('');
       setCustomerName('');
@@ -409,6 +422,13 @@ export default function OrderWorkspace() {
         activeModal ||
         showCustomerModal ||
         showCancelModal ||
+        infoDialog ||
+        showSettleModal ||
+        showSettlementMenu ||
+        batchSettleMode ||
+        showLoginModal ||
+        showShiftModal ||
+        showCancelAuthModal ||
         screenMode === 'DISPLAY_ORDER' ||
         screenMode === 'DETAILS_OF_BILL' ||
         screenMode === 'REPORTS'
@@ -556,6 +576,13 @@ export default function OrderWorkspace() {
     activeModal,
     showCustomerModal,
     showCancelModal,
+    infoDialog,
+    showSettleModal,
+    showSettlementMenu,
+    batchSettleMode,
+    showLoginModal,
+    showShiftModal,
+    showCancelAuthModal,
     orderDrafts,
     activeDraftIdx,
   ]);

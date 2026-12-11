@@ -24,6 +24,8 @@ export default function DetailsOfBillModal() {
     setShowSettlementMenu,
     showSettlementMenu,
     batchSettleMode,
+    showSettleModal,
+    infoDialog,
     triggerTableFocus,
     openSettleModal,
   } = usePos();
@@ -50,11 +52,9 @@ export default function DetailsOfBillModal() {
 
       if (!matchesTodayDate) return false;
 
-      if (dayStartTs > 0 && b.createdAtTs) {
-        if (Number(b.createdAtTs) < dayStartTs) return false;
-      } else if (dayStartTs > 0 && bCreatedAt) {
-        const billTs = Date.parse(bCreatedAt);
-        if (!isNaN(billTs) && billTs < dayStartTs) return false;
+      if (dayStartTs > 0) {
+        const billTs = Number(b.createdAtTs || 0) || (bCreatedAt ? Date.parse(bCreatedAt) : 0);
+        if (!billTs || isNaN(billTs) || billTs < dayStartTs) return false;
       }
 
       return true;
@@ -73,8 +73,8 @@ export default function DetailsOfBillModal() {
     if (screenMode !== 'DETAILS_OF_BILL') return;
 
     function handleKeyDown(e) {
-      // If settlement menu or batch settlement dialog is active, DO NOT intercept any keys so user can type freely!
-      if (showSettlementMenu || batchSettleMode) return;
+      // If settlement menu, batch settlement, single settle modal, or info popup is active, DO NOT intercept any keys!
+      if (showSettlementMenu || batchSettleMode || showSettleModal || infoDialog) return;
 
       // If typing inside an input element, do not intercept
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) {
@@ -129,7 +129,7 @@ export default function DetailsOfBillModal() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [screenMode, todaysBills, selectedBillIndex, setScreenMode, setShowSettlementMenu, showSettlementMenu, batchSettleMode, triggerTableFocus, openSettleModal]);
+  }, [screenMode, todaysBills, selectedBillIndex, setScreenMode, setShowSettlementMenu, showSettlementMenu, batchSettleMode, showSettleModal, infoDialog, triggerTableFocus, openSettleModal]);
 
   if (screenMode !== 'DETAILS_OF_BILL') return null;
 

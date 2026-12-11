@@ -25,7 +25,24 @@ export default function BatchSettlementModal() {
         inputRef.current?.focus();
       }, 50);
     }
+    return () => {};
   }, [batchSettleMode]);
+
+  useEffect(() => {
+    if (!errorDialog) return;
+    const handleErrKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setErrorDialog(null);
+        setTimeout(() => inputRef.current?.focus(), 20);
+      }
+    };
+    window.addEventListener('keydown', handleErrKey, true);
+    return () => window.removeEventListener('keydown', handleErrKey, true);
+  }, [errorDialog]);
 
   if (!batchSettleMode) return null;
 
@@ -50,7 +67,6 @@ export default function BatchSettlementModal() {
         const billNos = enteredBills.map(b => b.billNo);
         const settledCount = settleBillsBatch(billNos, batchSettleMode);
         setBatchSettleMode(null);
-        triggerTableFocus?.();
 
         // Show authentic success dialog: "i [N] Bills Settled [OK]"
         setInfoDialog({

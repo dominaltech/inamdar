@@ -227,6 +227,7 @@ export async function fetchLiveAllBills() {
       date: b.bill_date,
       time: b.bill_time,
       created_at: b.created_at,
+      createdAtTs: b.created_at ? Date.parse(b.created_at) : 0,
       customerName: b.customer_name || '',
       customerPhone: b.customer_phone || '',
       items: (b.items_json || []).map(it => ({
@@ -1040,9 +1041,9 @@ export async function fetchLiveReportsBundle() {
       date: b.bill_date,
       time: b.bill_time,
       created_at: b.created_at,
+      createdAtTs: b.created_at ? Date.parse(b.created_at) : 0,
       customerName: b.customer_name || '',
       customerPhone: b.customer_phone || '',
-      created_at: b.created_at,
       items: (b.items_json || []).map(it => ({
         code: it.code,
         name: it.name,

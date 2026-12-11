@@ -1190,5 +1190,161 @@ test.describe('Suite 5: Offline Storage, Reports & Day Close (Tests 096 - 105)',
     expect(kotCtr).toBe('1');
   });
 
+  test('112. UI: Stale cached Bill No. 2 without createdAtTs is cleared on Close Day & empty cloud sync', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('domcontentloaded');
+
+    // Intercept Supabase bills fetch temporarily to simulate an existing legacy SETTLED row without created_at
+    await page.route('**/rest/v1/bills*', async (route) => {
+      if (route.request().method() === 'GET') {
+        if (route.request().url().includes('status=eq.UNSETTLED')) {
+          await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+          return;
+        }
+        const now = new Date();
+        const dd = String(now.getDate()).padStart(2, '0');
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const yy = String(now.getFullYear()).slice(-2);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              bill_no: 2,
+              table_id: '31',
+              section: 'FAMILY AC',
+              employee_no: '1',
+              total_amount: 130,
+              status: 'SETTLED',
+              payment_mode: 'Cash',
+              bill_date: `${dd}/${mm}/${yy}`,
+              bill_time: '06:27 PM',
+              items_json: [],
+            },
+          ]),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.evaluate(() => {
+      localStorage.setItem('inamdar_business_day_start', '0');
+      localStorage.setItem('inamdar_unsettled_bills', '[]');
+      localStorage.setItem('inamdar_bill_counter', '2');
+    });
+
+    await page.reload();
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(400);
+
+    // Click Close Day
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('.win-menu-item', { hasText: 'Transaction' }).click();
+    await page.locator('.win-dropdown-row', { hasText: 'Close Day' }).click();
+    await page.waitForTimeout(300);
+
+    // Dismiss InfoModal purely with keyboard Enter
+    await expect(page.locator('text=Day Closed Successfully')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('text=Day Closed Successfully')).not.toBeVisible();
+
+    // Open Details of Bill -> legacy Bill No. 2 MUST NOT leak after Close Day!
+    await page.locator('.win-menu-item', { hasText: 'Transaction' }).click();
+    await page.locator('.win-dropdown-row', { hasText: 'Details of Bill' }).click();
+    await page.waitForTimeout(200);
+    await expect(page.locator('.win-titlebar-title', { hasText: 'Details of Bill No.' })).toBeVisible();
+    await expect(page.locator('text=No bills recorded today yet.')).toBeVisible();
+
+    await page.unroute('**/rest/v1/bills*');
+  });
+
+  test('113. UI: Clicking red Unsettled Bill -> Enter to Settle -> Enter closes OK popup without mouse', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+
+    await page.route('**/rest/v1/bills*', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              bill_no: 77,
+              table_id: '31',
+              section: 'FAMILY AC',
+              employee_no: '1',
+              total_amount: 260,
+              status: 'UNSETTLED',
+              payment_mode: null,
+              bill_date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }),
+              bill_time: '06:30 PM',
+              created_at: new Date().toISOString(),
+              items_json: [{ code: '1', name: 'CHICKEN CLEAR SOUP', qty: 2, rate: 130, amount: 260 }],
+            },
+            {
+              bill_no: 78,
+              table_id: '8',
+              section: 'GENERAL',
+              employee_no: '1',
+              total_amount: 140,
+              status: 'UNSETTLED',
+              payment_mode: null,
+              bill_date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }),
+              bill_time: '06:31 PM',
+              created_at: new Date().toISOString(),
+              items_json: [{ code: '1', name: 'CHICKEN CLEAR SOUP', qty: 1, rate: 140, amount: 140 }],
+            },
+          ]),
+        });
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      }
+    });
+    await page.route('**/rest/v1/daily_transactions*', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+
+    await page.reload();
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('text=Live Database')).toBeVisible({ timeout: 10000 });
+    await page.waitForTimeout(400);
+
+    // 1. From Main Screen (New Order): click red Unsettled Bill pill
+    const redBillPill1 = page.locator('span', { hasText: '31(77, 260)' });
+    await expect(redBillPill1).toBeVisible({ timeout: 5000 });
+    await redBillPill1.click();
+
+    await expect(page.locator('.win-titlebar-title', { hasText: 'Bill Settlement — Bill #77' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('text=Bill #77 (₹260.00) settled via Cash successfully.')).toBeVisible();
+
+    // Press Enter to dismiss OK popup purely via keyboard
+    await page.keyboard.press('Enter');
+    await expect(page.locator('text=Bill #77 (₹260.00) settled via Cash successfully.')).not.toBeVisible();
+    await expect(page.locator('#pos-table-input')).toBeFocused({ timeout: 2000 });
+
+    // 2. From Cash Memo mode: switch via F5 and click second red Unsettled Bill pill
+    await page.keyboard.press('F5');
+    await expect(page.locator('.win-titlebar-title', { hasText: 'Cash Memo' })).toBeVisible();
+    const redBillPill2 = page.locator('span', { hasText: '8(78, 140)' });
+    await expect(redBillPill2).toBeVisible();
+    await redBillPill2.click();
+
+    await expect(page.locator('.win-titlebar-title', { hasText: 'Bill Settlement — Bill #78' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('text=Bill #78 (₹140.00) settled via Cash successfully.')).toBeVisible();
+
+    await page.keyboard.press('Enter');
+    await expect(page.locator('text=Bill #78 (₹140.00) settled via Cash successfully.')).not.toBeVisible();
+    await expect(page.locator('text=Unsettled Bills (0)')).toBeVisible();
+    await expect(page.locator('#pos-table-input')).toBeFocused({ timeout: 2000 });
+
+    await page.unroute('**/rest/v1/bills*');
+    await page.unroute('**/rest/v1/daily_transactions*');
+  });
+
 });
 
